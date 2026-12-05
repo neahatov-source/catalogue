@@ -1,0 +1,514 @@
+ТЕХНИЧЕСКОЕ ЗАДАНИЕ: Публичный каталог «да ты гонишь» — Архитектура и функциональность
+
+================================================================================
+
+1. ОБЩЕЕ ОПИСАНИЕ ПРОЕКТА
+-------------------------
+Проект — это публичный каталог товаров/услуг для бизнеса «да ты гонишь». Сайт работает в двух режимах:
+- Публичный просмотр: посетители видят каталог без регистрации, могут искать, фильтровать, просматривать карточки товаров
+- Административный режим: авторизованный администратор может управлять каталогом (CRUD товары, категории, тексты, внешний вид), импортировать данные из Google Sheets, загружать фото, создавать резервные копии
+
+Технологический стек:
+- Frontend: React 18 + Vite 6, TypeScript, CSS (без фреймворков)
+- Backend: Node.js HTTP-сервер (без Express), файловое хранилище + IndexedDB для временных фото
+- Деплой: статический билд в dist/, сервер раздаёт dist/ и /uploads
+- Аутентификация: сессии с access/refresh токенами, scrypt-хеши паролей
+- Данные: единый JSON-документ каталога на сервере (server/data/catalog.json)
+- Шрифты: локальные (src/fonts) + Google Fonts, динамическая загрузка через appearance-редактор
+
+================================================================================
+
+2. АРХИТЕКТУРА ПРИЛОЖЕНИЯ
+-------------------------
+
+2.1 Точка входа и инициализация (src/main.tsx)
+- Применяет кэшированные настройки внешнего вида (appearance) до загрузки каталога — устраняет мерцание шрифтов/цветов
+- Подключает глобальные стили (styles.css), шрифты (fonts.css, fontLoader.ts), модуль ревеала карточек (reveal.ts)
+- Рендерит корневой компонент App в React.StrictMode
+
+2.2 Главный компонент App (src/App.tsx) — единый стейт-менеджер
+Хранит всё состояние приложения в useState/useRef:
+- Каталог: products[], categories[], profile (CatalogProfile), content (SiteContent)
+- UI: загрузка (loaded, minWaitDone, loaderGone, appearanceReady), ошибки, модальные окна
+- Фильтры/поиск: selectedCategory, sortOrder, search, filters (materials, subcategories, availability, specs, min/max price), showFavoritesOnly
+- История/недавние: recentIds (localStorage), favorites (localStorage)
+- Админка: isAdmin, cloudToken/refreshToken, editing product, forms, image uploads
+- Внешний вид: appearanceDraft, appearanceOpen, settingsOpen, contentDialog, aboutOpen
+- Навигация: detail (открытый товар), history state для браузерного Back
+- Синхронизация: syncStatus, notice (toast-уведомления)
+
+Ключевые эффекты (useEffect):
+- Инициализация каталога с сервера (/api/catalog) при монтировании
+- Автосохранение админских изменений на сервер (debounce 700мс, optimistic locking через If-Match)
+- Периодическое обновление публичного каталога (каждые 15с + при focus вкладки)
+- Загрузка фото товаров через IndexedDB (storage.ts) и генерация object URLs
+- Управление шапкой: автоскрытие при скролле вниз, возврат при скролле вверх
+- Фон-стена (appearance-wall): затемнение при входе в каталог, пауза/возобновление
+- Кнопка «Наверх»: появляется при скролле вверх далеко от верха
+- Восстановление админ-сессии из localStorage при заходе на /admin
+- Typewriter-эффект для блока «О нас» (один раз за сессию)
+
+2.3 Роутинг и навигация (браузерный History API)
+- Каталог: корень /, фильтры и категория в sessionStorage (ostrovok-view)
+- Товар: /product/<code> — код товара (короткий, генерируется productCode.ts)
+- История просмотров: popstate восстанавливает detail или filterMenuOpen
+- Админка: /admin — проверка сессии, редирект на логин если нет
+- Escape закрывает модалки/товар/фильтры в порядке приоритета
+
+================================================================================
+
+3. СЕРВЕРНАЯ ЧАСТЬ (server/)
+---------------------------
+
+3.1 server.mjs — HTTP-сервер на нативном node:http
+Эндпоинты:
+- GET  /api/health — healthcheck
+- POST /api/login — email+password → access+refresh токены (scrypt verify, brute-force protection: 5 попыток = 15 мин блокировка IP)
+- POST /api/refresh — refresh_token → новая пара токенов (refresh одноразовый)
+- POST /api/logout — инвалидация access+refresh
+- POST /api/tg-auth — Telegram WebApp initData → сессия (HMAC-SHA256 проверка)
+- GET  /api/catalog — каталог (публичный: без hidden товаров и excelConfig; админ: полный + X-Revision заголовок для optimistic locking)
+- PUT  /api/catalog — сохранение каталога (админ, валидация, If-Match для конфликтов, атомарная запись, очистка orphan uploads)
+- POST /api/upload — загрузка фото (админ, до 20МБ, определение формата по magic bytes, UUID имя)
+- GET  /product/<code> — SSR HTML страницы товара (SEO: meta, OG, JSON-LD Product, canonical)
+- GET  /sitemap.xml — динамический sitemap из каталога
+- GET  /robots.txt — базовый robots
+- Статика: dist/ (immutable для /assets/), /uploads/ (cache 1 год)
+
+Сессии: Map в памяти + персист в server/data/sessions.json (sha256 токенов, TTL access 12ч, refresh 30д)
+
+3.2 dev.mjs — единый запуск API + Vite для разработки
+- Запускает server.mjs, ждёт /api/health, потом vite --host 0.0.0.0
+- Обработка SIGINT/SIGTERM — graceful shutdown обоих процессов
+
+3.3 telegram.mjs — бот для управления каталогом из чата
+- Команды: /menu, /add, /list, /find, /cats, /texts, /contacts, /about, /cancel
+- Полный CRUD товаров, категорий, текстов, контактов, блока «О нас», внешнего вида
+- Импорт Google Sheets, бэкапы — только через веб-админку
+
+3.4 Конфигурация (server/config.json, config.example.json)
+- port, adminEmail, adminPasswordHash (scrypt), telegramBotToken, telegramAllowedUser, telegramWebAppUrl
+- Переменные окружения имеют приоритет: OSTROVOK_ADMIN_EMAIL, OSTROVOK_ADMIN_PASSWORD, OSTROVOK_TELEGRAM_TOKEN, OSTROVOK_TELEGRAM_USER, PORT, OSTROVOK_TELEGRAM_WEBAPP_URL
+
+================================================================================
+
+4. ДАННЫЕ И ТИПЫ (src/types.ts, src/storage.ts)
+-----------------------------------------------
+
+4.1 Основные типы
+- CatalogTemplate: 'print3d' | 'shop' | 'services' | 'universal' — профиль каталога (набор рекомендуемых доп. полей)
+- Availability: 'in-stock' | 'order' | 'out'
+- ProfileField: { key, label } — динамические характеристики товара
+- CatalogProfile: { template, fields: ProfileField[] }
+- ProductImage: { id, label?, imageId?, imageUrl? }
+- Product: полный набор полей (id, name, category, description, price, dimensions, material, imageId, imageUrl, gallery, sku, code, subcategory, unit, tags, variants, availability, hidden, specs, createdAt, updatedAt, source, sourceRow, sourceImageUrl, syncLocked, priceOverride, imageMissing)
+
+4.2 CatalogState (хранится на сервере как единый JSON)
+{ products: Product[], categories: string[], content: SiteContent, excelConfig?: GoogleSheetsConfig, profile?: CatalogProfile }
+
+4.3 GoogleSheetsConfig — настройки импорта из таблицы
+sheetName, titleColumn, priceColumn, imageColumn, categoryColumn, spreadsheetUrl, gid, skuColumn, descriptionColumn, materialColumn, dimensionsColumn, subcategoryColumn, tagsColumn, availabilityColumn, unitColumn, variantColumn, autoSync
+
+4.4 SiteContent — тексты сайта (в content JSON)
+brand, subtitle, catalogTitle, footerText, contactLabel, contactUrl, contactsJson, appearanceJson, aboutJson, pageSize
+
+4.5 IndexedDB (src/storage.js) — временный буфер фото до загрузки на сервер
+- БД 'ostrovok-offline' v1: stores 'records' (key-value), 'assets' (файлы по id)
+- saveAsset(file) → id, getAssetFile(id) → File, getAssetUrl(id) → object URL, deleteAsset(id)
+
+================================================================================
+
+5. МОДУЛИ ФРОНТЕНДА
+-------------------
+
+5.1 catalogTools.ts — поиск, фильтры, локальные списки
+- searchScore(product, query): взвешенный поиск по полям (sku×10, name×8, material×5, tags×4, subcategory×3, variants×3, specs×3, category×2, dimensions×2, description×1), каждое слово запроса обязано найтись
+- highlightParts(text, query) → TextPart[] для подсветки совпадений
+- matchHint(product, query) → строка: где найдено (артикул, материал, подкатегория, спека, тег)
+- Filters: min, max, materials[], subcategories[], availability[], specs{key: value[]}
+- matchesFilters(product, filters) — цена (parsePrice), inList для категорий/материалов/наличия/спеков
+- collectFilterOptions(products, specKeys) → уникальные значения для построения UI фильтров
+- localStorage: recentIds (10 шт), favorites (неограничено), sessionStorage: view state (cat, sort, search, filters, fav)
+
+5.2 profiles.ts — профили каталога и утилиты
+- TEMPLATE_LABELS: print3d→'3D-печать', shop→'Магазин товаров', services→'Каталог услуг', universal→'Универсальный каталог'
+- createProfile(template) → CatalogProfile с полями по шаблону
+- migrateProfile(raw) → валидация/нормализация сохранённого профиля
+- normalizeCategories(values) → уникальные строки, дефолт ['Полимер', 'FDM']
+- parsePrice(string) → number|null: парсит «1 500 ₽», «1.500,50», «1,500.50», thousands grouping
+- formatPrice(value) → string: «1 500 ₽» или исходная строка если не число
+
+5.3 appearance.ts — полная система внешнего вида (редактор + применение)
+Appearance = {
+  v: 1,
+  fonts: Record<FontRoleKey, { family, weights }>, // 13 ролей: brand, display, price, body, desc, about, para, ptitle, pprice, phead, ptext, pspec, ui
+  sizes: Record<SizeKey, string>, // 13 размеров: brand, heading, title, price, body, ui, abouth, aboutt, ptitle, pprice, phead, ptext, pspec
+  wall: WallSetting { text, role, size, opacity, speed, angle, colorLight, colorDark },
+  light/dark: Record<ColorKey, string>, // 6 цветов: bg, surface, surface2, text, muted, accent
+  radius: string, // px
+  headingCase: 'default'|'none'|'upper',
+  uiCase: 'default'|'none'|'upper'
+}
+
+Функции:
+- sanitizeAppearance(raw) → Appearance (строгая валидация: families без спецсимволов, weights 100-900 шаг 100, sizes CSS/clamp, colors #RRGGBB, radius 0-32)
+- parseAppearance(jsonString) → Appearance
+- serializeAppearance(Appearance) → jsonString (пустая строка = дефолт)
+- applyAppearance(appearance, cache?) → Promise: строит CSS custom properties, инжектит <style id=appearance-overrides> в head (последним — побеждает каскад), запускает загрузку Google Fonts, рендерит фон-стенку
+- applyCachedAppearance() — мгновенный старт из localStorage до загрузки каталога
+
+Google Fonts: каждый family отдельным <link>, preconnect к fonts.googleapis.com/gstatic.com, retry без весов при ошибке, таймаут 3с
+
+Фон-стена (#appearance-wall): бегущий текст по диагонали, бесшовная лента, анимация 60s линейная, чередующиеся направления строк, пауза при reduced-motion, перерисовка при resize
+
+Блоки для визуального редактора (BLOCKS): 14 блоков с selector, fontRole, sizeKey — клик в редакторе меняет эти роли
+
+5.4 reveal.ts — анимация появления карточек при скролле
+- IntersectionObserver-подобная логика на scroll + requestAnimationFrame
+- data-reveal: 'wait' | 'in'
+- Вниз (dir>=0): карточки заранее (LOOK=0.3 высоты) стартуют с каскадной задержкой 50мс до 5-й карточки
+- Вверх (dir<0): карточки уходят (EXIT_AT=0.3 видимости) волной сверху вниз задержкой 35мс
+- Сброс в 'wait' когда далеко за экраном (visible < -0.8)
+- MutationObserver на body → scan() для новых карточек (после «Показать ещё», смены фильтра)
+- Верхний ряд на экране никогда не скрывается (гистерезис без мерцания)
+
+5.5 cloud.ts — API клиент к локальному серверу
+- isCloudConfigured = true (всегда работает через /api прокси)
+- signInAdmin, refreshAdminSession, signOutAdmin, signInTelegram
+- loadCloudCatalog(token?) → CatalogState
+- saveCloudCatalog(state, token) → PUT с If-Match (optimistic locking)
+- uploadCloudImage(file, token) → { url: '/uploads/...' }
+
+5.6 googleSheetsImport.ts — импорт каталога из Google Sheets
+- CSV export по gid: два URL (export?format=csv, gviz/tqx=out:csv)
+- parseCsv: полноценный парсер с поддержкой кавычек, экранирования, переносов строк
+- resolveColumn: по настроенной колонке (буква/заголовок) или автоопределению по алиасам (HEADER_ALIASES)
+- Сопоставление строк: по SKU → по имени; ручные товары (source!=='google-sheets') и syncLocked защищены от перезаписи
+- Варианты: строки с одинаковым именем → gallery + variants массивы
+- Скачивание фото: downloadImage → fetch с CORS, fallback через drive.google.com/uc, lh3.googleusercontent.com, валидация image/*, лимит 20МБ, сохранение в IndexedDB (saveAsset)
+- Результат: { products, categories, rows, imported, downloadedImages, failedImages }
+
+5.7 contacts.ts — контакты в шапке
+- ContactType: telegram|whatsapp|phone|email|vk|instagram|site|address
+- contactHref(item) → URL (t.me/, wa.me/, tel:, mailto:, https://, yandex.maps)
+- parseContacts(content) → ContactItem[] (из contactsJson, фоллбек на legacy contactUrl)
+- serializeContacts(items) → JSON string
+
+5.8 about.tsx — блок «О нас»
+- About: enabled, title, galleryTitle, galleryEnabled, text, images[], contactsButton, catalogButton, contactsLabel, catalogLabel, addressTitle, addressUrl, hours
+- parseAbout/serializeAbout (JSON)
+- renderRichText: **bold**, *italic*, [link](url), # heading, ## subheading, - list
+- AboutSection: typewriter-эффект (useTypewriter) — печатает текст за 22мс/символ до 6с, старт при IntersectionObserver + исчезновении loading-screen, один раз за сессию (typedOnce)
+- AboutGallery: бесконечная горизонтальная лента (копии массива), автопрокрутка на ПК (hover:hover), свайп/колесо/стрелки, клик → зум, случайная начальная фаза
+
+5.9 productCode.ts — короткие коды для ссылок
+- ensureCodes(products) → добавляет .code = base36(id) если нет
+- findByCode(products, code) → Product
+
+5.10 fontLoader.ts — загрузка локальных шрифтов + Google Fonts при старте
+- import.meta.glob('./fonts/*.{woff2,woff,ttf,otf}') → @font-face правила из имён файлов (парсинг веса/стиля из суффиксов: -Bold, -Regular, -Italic, -Variable)
+- Алиасы: точное имя файла тоже работает как family-name
+- GOOGLE_FONTS из fonts.config.ts → один <link> со всеми семействами
+- fontsReady: Promise, ждёт document.fonts.load для всех ролей (16px + 900 16px)
+- Устанавливает --font-<role> и --size-<key> в :root
+
+5.11 fonts.config.ts — конфигурация шрифтов по умолчанию
+- FONT_ROLES: 13 ролей → family names (Inter, Unbounded, и т.д.)
+- GOOGLE_FONTS: ['Unbounded:500;700'] (для loading-screen)
+- FONT_SIZES: 13 размеров clamp/px
+
+5.12 backup.ts — резервные копии
+- exportCatalogBackup(state) → Blob (JSON + фото как base64 data: URLs)
+- readCatalogBackup(file, cloudToken) → CatalogState (скачивает фото data: URLs через uploadCloudImage)
+
+5.13 AppearancePanel.tsx — панель редактора внешнего вида (фиксированная справа)
+- Табы: Шрифты (13 ролей: input family + select weights), Размеры (13 полей), Цвета (6 цветов light/dark), Стена (text, role, size, opacity, speed, angle, colorLight/colorDark), Разное (radius, headingCase, uiCase)
+- Live preview: applyAppearance(appearanceDraft) при каждом изменении
+- Сохранение → serializeAppearance → content.appearanceJson → saveCloudCatalog
+
+5.14 VisualEditor.tsx — визуальный редактор (клик по блоку на странице)
+- BLOCKS из appearance.ts → кликабельные оверлеи, выбор блока открывает соответствующие настройки в AppearancePanel
+- Подсветка выбранного блока, Escape закрывает
+
+5.15 ProductPage.tsx — страница товара (/product/<code>)
+- Галерея слева (pp-view + pp-thumbs), покупка справа (pp-buy)
+- Зум: клик по фото → fullscreen zoom-overlay ( стрелки, Escape, свайп)
+- SEO: динамические meta, OG, twitter:card, canonical, JSON-LD Product + Offer
+- Характеристики: подкатегория, материал, размеры, варианты, specs (с labels из профиля), теги
+- Похожие товары: же категория (4), подкатегория (3), материал (2), теги (1) — топ 4
+- Админ-кнопки: скрыть/показать, изменить
+- Fav, copy link, copy sku, contacts
+
+================================================================================
+
+6. UI/UX СИСТЕМА (src/styles.css)
+---------------------------------
+
+6.1 Дизайн-токены (CSS custom properties в :root)
+- Цвета: --bg, --surface, --surface-2, --text, --muted, --faint, --accent, --on-accent, --danger, --overlay, --shadow
+- Тёмная тема: :root[data-theme="dark"] переопределяет все цвета
+- Радиус: --r (2px дефолт)
+- Отступы: --gutter (clamp(16px, 3.4vw, 56px))
+- Шрифты: --font-<role>, --size-<key> (устанавливаются appearance.js + fontLoader)
+
+6.2 Адаптивность
+- Desktop (≥1280px): 4 колонки (auto), 1680px макс. ширина контента
+- Tablet (900-1280px): 3 колонки
+- Mobile (≤640px): 2 колонки, --gutter=14px, компактная тулбар-строка, скрытые подписи кнопок
+- Колонки выбираются в админке: auto / 2-6 (классы .cols-1..cols-6 с медиа-кэпами)
+
+6.3 Анимации и переходы
+- Loading screen: минимум 400мс + шрифты (макс 4с), затем fade-out 550мс + catalog-in 600мс (opacity + translateY(8px))
+- Карточки: reveal.ts (scroll-driven, каскад 50мс, волна 35мс)
+- Товар: fade + translateY(8px) 240мс (без View Transitions)
+- Модалки: backdrop-in 180мс, card-pop 280мс (transform-origin 50% 40%), dd-in 160мс
+- Шапка: sticky top, auto-hide при скролле вниз (transform: translateY(-100%)), возврат при скролле вверх
+- Кнопка «Наверх»: fade+slide-up, hover bob анимация
+- Панель «Внешний вид»: slide-in справа (translateX(16px), 240мс, transform-origin 100% 50%)
+- reduced-motion: отключает все transition/animation, scroll-behavior: auto
+
+6.4 Типографика
+- font-weight: 900 для заголовков/бренда, 800 для UI/фильтров, 700 для кнопок, 600 для спеков, 500 для body
+- text-transform: uppercase для UI (через headingCase/uiCase из appearance)
+- letter-spacing: отрицательное для заголовков, положительное для UI
+- clamp() для всех размеров, мобильные лимиты в appearance.ts (MOBILE_LIMITS)
+
+6.5 Состояния и доступность
+- :focus-visible outline 2px var(--text)
+- aria-label, aria-expanded, aria-selected, role=listbox/option/dialog
+- keyboard: Escape закрывает, Enter/Space выбирает в dropdown, стрелки навигация
+- touch targets ≥44px (pointer: coarse)
+- prefers-reduced-motion: отключает анимации, typewriter, wall animation
+- safe-area-inset для notch/ Dynamic Island
+
+6.6 Специфические компоненты
+- Поиск: suggestions dropdown (зона 70dvh, подсветка hl, thumbs, «Показать все»)
+- Фильтры: drawer (десктоп: центр, мобайл: bottom sheet), чекбоксы-чипсы, price range, active chips с крестиками
+- Карточки: borderless, aspect-ratio 1/1, object-fit: cover, hover scale(1.03) + gradient overlay, category/hidden/stock бейджи
+- Модалки: backdrop blur, overscroll-behavior: contain, max-height 100dvh
+- Формы: grid 2 колонки (1 на мобайле), upload fields с preview, фото-галерея с удалением
+- Контакты: модалка со списком, редактор в настройках текстов (drag-move up/down, типы с placeholder)
+- Блок «О нас»: collapsable text (>280 симв), галерея-лента с автопрокруткой, actions кнопки
+
+================================================================================
+
+7. АДМИНИСТРАТИВНЫЙ ИНТЕРФЕЙС
+-----------------------------
+
+7.1 Вход
+- Модалка /api/login (email + password), brute-force защита
+- Сессия в localStorage (ostrovok-admin-session) — переживает перезагрузку
+- /admin маршрут: restore сессии через refreshAdminSession при загрузке
+
+7.2 Настройки каталога (Settings модалка)
+- Профиль: выбор template (print3d/shop/services/universal) → пересоздаёт fields, существующие товары не удаляются
+- Доп. поля: inline add/remove (key=field_<uuid8>, label)
+- Категории: inline add/remove (нельзя удалить если есть товары)
+- Google Sheets: URL, GID, маппинг колонок (12 полей + variantColumn), autoSync (каждые 10 мин пока админка открыта)
+- Резервное копирование: скачать JSON+фото (base64), загрузить → restore на сервер
+
+7.3 Редактирование товаров (ProductForm модалка)
+- Все поля Products + динамические specs из профиля
+- Фото: главное (input file), вариации/галерея (multiple)
+- Текущие фото: превью с удалением (главное — флаг mainRemoved)
+- Варианты: теги через запятую + фото в галерее
+- SyncLocked: ручное редактирование импортированного товара защищает от перезаписи следующим импортом
+
+7.4 Тексты сайта (ContentEditor модалка)
+- Brand, subtitle, catalogTitle, footerText, contactLabel, pageSize (4-200)
+- Контакты: динамические строки (type select, label, value, url для address), drag-move, delete
+
+7.5 Блок «О нас» (AboutEditor модалка)
+- Enabled toggle, title, galleryTitle/enabled, rich text (markdown-like), images[] (upload → cloud), contactsButton, catalogButton, addressTitle/url, hours
+
+7.6 Внешний вид (AppearancePanel + VisualEditor)
+- Полный контроль: 13 шрифтов, 13 размеров, 6 цветов ×2 темы, стена, radius, text-case
+- Live preview на каждой изменении
+- Визуальный редактор: клик по блоку на странице → фокус на соответствующих настройках
+
+================================================================================
+
+8. ИМПОРТ И СИНХРОНИЗАЦИЯ
+-------------------------
+
+8.1 Google Sheets Import
+- Запуск: кнопка в настройках или autoSync (каждые 10 мин, + 3с после входа)
+- Защита ручных данных: source!=='google-sheets' и syncLocked товары не трогаются
+- Сопоставление: SKU → name; вариант = одинаковое имя + заполненный variantColumn → gallery + variants
+- Фото: скачиваются по URL из ячеек, сохраняются на сервер, старые фото сохраняются если новое недоступно
+- Результат: уведомление с количеством импортированных/скачанных/ошибок фото
+
+8.2 Публичное обновление
+- Интервал 15с + event 'focus' на window
+- Только GET /api/catalog (без токена) → скрытые товары не приходят
+- Ошибки сети игнорируются (последний успешный каталог остаётся)
+
+8.3 Админское автосохранение
+- Debounce 700мс после любых изменений (products, categories, content, sheetsConfig, profile)
+- Optimistic locking: If-Match: <revision> → 409 если каталог изменился с другого устройства
+- При 409 или ошибке токена → refreshAdminSession → retry
+- Toast: «Изменения сохранены на локальном сервере» / ошибка
+
+================================================================================
+
+9. SEO И МЕТАДАННЫЕ
+-------------------
+
+9.1 Страницы товаров (SSR на сервере)
+- serveProductHtml: читает каталог, генерирует HTML из index.html + инъекция в </head>:
+  - <title>, meta description, og:title/description/type/url/image, twitter:card
+  - link rel=canonical
+  - script type=application/ld+json (Product + Offer с priceCurrency RUB, availability schema.org)
+- Доступны по /product/<code> (прямая ссылка, соцсети, поисковики)
+
+9.2 Sitemap.xml
+- Динамический: / + все /product/<code>
+- lastmod из updatedAt/createdAt
+
+9.3 Robots.txt
+- Allow: /, Disallow: /api/, /admin, /tg
+- Sitemap: <origin>/sitemap.xml
+
+================================================================================
+
+10. БЕЗОПАСНОСТЬ И ПРИВАТНОСТЬ
+------------------------------
+
+- Сервер раздаёт только dist/ и /uploads/; server/, исходники, config.json, data/, uploads/ — недоступны по HTTP
+- Пароль админа: только scrypt-хеш в config.json (миграция при первом запуске), env переменная OSTROVOK_ADMIN_PASSWORD тоже хешируется
+- Сессии: access 12ч, refresh 30д (одноразовый, ротация при refresh), logout инвалидирует обе
+- Brute-force: 5 неудачных логинов = блокировка IP на 15 мин
+- CORS: * для API (только свои origin в проде через proxy), exposed X-Revision
+- Content-Type nosniff, Referrer-Policy no-referrer
+- Загрузка фото: только админ, проверка magic bytes (JPG/PNG/WebP/GIF), лимит 20МБ
+- Валидация каталога на PUT: структура, типы, размер appearanceJson ≤20КБ, aboutJson ≤200КБ
+- Orphan uploads cleanup: файлы в /uploads не упомянутые в каталоге старше 24ч удаляются при сохранении
+- HTTPS: не реализовано в сервере, для внешнего доступа нужен reverse proxy с TLS
+
+================================================================================
+
+11. РЕЗЕРВНОЕ КОПИРОВАНИЕ И МИГРАЦИЯ
+------------------------------------
+
+- Экспорт: exportCatalogBackup → JSON + все фото как data: URLs (base64) в поле imageData
+- Импорт: readCatalogBackup → скачивает data: URLs через uploadCloudImage → восстанавливает каталог на сервере
+- Файл: ostrovok-backup-YYYY-MM-DD.json
+- Совместимость: старые локальные бэкапы (ExcelConfig) читаются, но облачная версия хранит единое состояние в Supabase (по README_SITE_RU.md)
+
+================================================================================
+
+12. ТЕЛЕГРАМ-БОТ (ОПЦИОНАЛЬНО)
+-----------------------------
+
+- Настройка: telegramBotToken + telegramAllowedUser (username или числовой id, можно массив)
+- Запуск: вместе с сервером (npm run dev / npm run server)
+- Команды: /menu (главное), /add, /list, /find <текст>, /cats, /texts, /contacts, /about, /cancel
+- Полный CRUD каталога из чата (кнопки под сообщениями)
+- Внешний вид, Google Sheets, бэкапы — только в веб-админке
+
+================================================================================
+
+13. РАЗВЕРТЫВАНИЕ
+-----------------
+
+Development:
+1. npm install
+2. cp server/config.example.json server/config.json → заполнить adminEmail, adminPassword
+3. npm run dev → API (3001) + Vite (5173) с прокси /api, /uploads
+
+Production:
+1. Настроить Supabase (README_SITE_RU.md): проект, admin user, SQL из SUPABASE_SETUP.sql, URL + anon key в .env
+2. npm run build → dist/
+3. npm run server → HTTP на порту 3001 (или PORT)
+4. За деплой: Vercel/Netlify/Cloudflare Pages (build: npm run build, output: dist, env: VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY)
+   - Примечание: серверная часть (API, загрузка фото, бот) не работает на статических хостингах — нужен отдельный Node-хостинг или Supabase Functions
+
+================================================================================
+
+14. ОГРАНИЧЕНИЯ И ИЗВЕСТНЫЕ ПРОБЛЕМЫ
+------------------------------------
+
+- Одновременное редактирование двумя админами: последнее сохранение перезаписывает предыдущее (optimistic locking только предупреждает 409)
+- Refresh token одноразовый: при потере — повторный вход
+- Публичные посетители не имеют аккаунтов, только чтение
+- Access token обновляется автоматически, но если refresh отозван/истёк — нужен релогин
+- Фото в карточках: object-fit: cover (края обрезаются, пустых рамок нет)
+- Google Sheets импорт: требует публичный доступ к таблице («Все, у кого есть ссылка — Читатель» или «Опубликовать в интернете»)
+- Telegram бот: нужен исходящий доступ к api.telegram.org
+- Сервер работает по HTTP; для продакшена вне локалки — HTTPS reverse proxy
+- Vite собирает фронтенд в JS — VITE_* переменные НЕ секретны (извлекаются из билда), в .env только Supabase URL и anon key
+
+================================================================================
+
+15. СТРУКТУРА ПРОЕКТА (КЛЮЧЕВЫЕ ФАЙЛЫ)
+--------------------------------------
+
+src/
+├── main.tsx                 # Entry point, кэш appearance, подключение модулей
+├── App.tsx                  # Главный компонент, всё состояние, рендеринг страниц/модалок
+├── types.ts                 # TypeScript типы (Product, CatalogProfile, Appearance, etc.)
+├── storage.ts               # IndexedDB для фото (saveAsset, getAssetFile/Url, deleteAsset)
+├── cloud.ts                 # API клиент к серверу (/api/*)
+├── catalogTools.ts          # Поиск, фильтры, локальные списки (recent, favorites)
+├── profiles.ts              # Профили каталога, parsePrice, formatPrice, normalizeCategories
+├── appearance.ts            # Система внешнего вида (13 шрифтов, 13 размеров, 6 цветов, стена, CSS генерация)
+├── reveal.ts                # Scroll-driven анимация карточек (MutationObserver + requestAnimationFrame)
+├── googleSheetsImport.ts    # Импорт из Google Sheets (CSV, фото, варианты, защита ручных данных)
+├── contacts.ts              # Контакты в шапке (типы, href, parse/serialize JSON)
+├── about.tsx                # Блок «О нас» (rich text, typewriter, галерея-лента)
+├── ProductPage.tsx          # Страница товара (галерея, покупка, SEO, похожие, зум)
+├── productCode.ts           # Короткие коды для ссылок /product/<code>
+├── fontLoader.ts            # Загрузка локальных шрифтов + Google Fonts при старте
+├── fonts.config.ts          # Конфиг шрифтов по умолчанию (роли, размеры, GOOGLE_FONTS)
+├── fonts.css                # Сгенерированные @font-face (не используется, fontLoader делает это в runtime)
+├── styles.css               # Полная дизайн-система (токены, адаптив, анимации, компоненты)
+├── backup.ts                # Экспорт/импорт резервных копий (JSON + base64 фото)
+├── AppearancePanel.tsx      # Панель редактора внешнего вида (фиксированная справа)
+├── VisualEditor.tsx         # Визуальный редактор (клик по блоку → настройки)
+├── about.ts                 # Типы About, parseAbout, serializeAbout
+├── contacts.ts              # (дубликат? — основной в contacts.ts)
+
+server/
+├── server.mjs               # HTTP сервер (API, статика, SSR продуктов, сессии, загрузка фото)
+├── dev.mjs                  # Запуск API + Vite для разработки
+├── telegram.mjs             # Telegram бот для управления каталогом
+├── config.json              # Конфиг (порт, админ, телеграм) — не в git
+├── config.example.json      # Пример конфига
+├── data/
+│   ├── catalog.json         # Состояние каталога (products, categories, content, excelConfig, profile)
+│   └── sessions.json        # Персистентные сессии (sha256 токенов)
+└── uploads/                 # Загруженные фото (UUID + ext)
+
+public/
+├── index.html               # HTML шаблон (Vite entry)
+├── tg.html                  # Telegram WebApp entry
+├── manifest.json            # PWA manifest
+└── favicon.svg / apple-touch-icon.png
+
+dist/                        # Продакшен билд (генератся npm run build)
+
+================================================================================
+
+16. КЛЮЧЕВЫЕ АРХИТЕКТУРНЫЕ РЕШЕНИЯ
+---------------------------------
+
+1. Единый стейт в App.tsx — нет Redux/Context, весь UI состояние в одном компоненте для простоты и производительности
+2. Оптимистичный UI: изменения применяются сразу, синхронизация с сервером в фоне (debounce 700мс)
+3. Optimistic locking: If-Match + revision (sha1 каталога) предотвращает потерю данных при одновременном редактировании
+4. IndexedDB как временный буфер фото — мгновенный превью до загрузки на сервер
+5. Appearance-система: полностью динамическая, 13 ролей шрифтов, 13 размеров, 6 цветов ×2 темы, стена, live preview, кэш в localStorage для мгновенного старта
+6. Scroll-driven reveal без IntersectionObserver на карточках — кастомная логика на scroll+raf для гистерезиса и каскада
+6. Typewriter-эффект «О нас» — прямой манипуляции textContent нодов, запуск по IntersectionObserver + исчезновению loading-screen
+7. Бесконечная галерея «О нас» — копии массива, scrollLeft цикл, автопрокрутка только на ПК (hover:hover)
+8. SEO: SSR страниц товаров на сервере (Node.js) с полными meta/OG/JSON-LD
+9. Короткие коды товаров (base36) для чистых URL /product/<code>
+10. History API навигация: товар в history stack, фильтры в sessionState, Back работает нативно
+11. Адаптивная типографика: clamp() везде, мобильные лимиты в appearance.ts, font-weight система (900/800/700/600/500)
+12. Доступность: focus-visible, aria, keyboard, reduced-motion, safe-area, touch targets
+13. Без внешних UI библиотек — только lucide-react для иконок
+14. Сервер на нативном node:http — нулевые зависимости, полный контроль
+15. Telegram бот как альтернативный интерфейс админки (для мобильного управления)
+
+================================================================================
+
+КОНЕЦ ТЕХНИЧЕСКОГО ЗАДАНИЯ

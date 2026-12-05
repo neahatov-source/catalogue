@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.idea/
+.env
+*.log
+
+# Секреты и живые данные сервера
+server/config.json
+server/uploads/
+server/data/

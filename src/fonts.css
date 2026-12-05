@@ -1,0 +1,92 @@
+/*
+  ШРИФТЫ САЙТА
+  Файлы кладутся в public/fonts/ (в CSS они доступны по пути /fonts/имя-файла).
+  Формат: woff2 (лучший), woff, ttf или otf.
+
+  Три роли:
+    --font-body     основной текст, описания, поля ввода
+    --font-display  название сайта, заголовки, названия товаров, цены
+    --font-ui       кнопки, фильтры, меню, подписи капсом
+
+  Чтобы подключить шрифт:
+    1. Положи файл в public/fonts/
+    2. Раскомментируй или скопируй блок @font-face ниже, поправь имя файла
+    3. Впиши имя семейства в нужную переменную в :root
+*/
+
+/* Пример (раскомментируй и поправь):
+@font-face {
+  font-family: "MyDisplay";
+  src: url("/fonts/MyDisplay-Black.woff2") format("woff2");
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "MyBody";
+  src: url("/fonts/MyBody-Regular.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+*/
+
+:root {
+  --font-fallback: Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-body: var(--font-fallback);
+  --font-display: var(--font-body);
+  --font-ui: var(--font-body);
+  --font-brand: "Maratype", var(--font-display);
+  --font-price: var(--font-display);
+  --font-desc: var(--font-body);
+  --font-about: var(--font-body);
+  --font-para: var(--font-about);
+  --font-ptitle: var(--font-display);
+  --font-pprice: var(--font-price);
+  --font-phead: var(--font-display);
+  --font-ptext: var(--font-desc);
+  --font-pspec: var(--font-body);
+  font-family: var(--font-body);
+}
+
+button, input, textarea, select { font-family: var(--font-body); }
+
+/* Главное название сайта */
+.topbar .brand, .topbar .brand-text, .topbar .brand-text b { font-family: var(--font-brand); }
+/* Размер названия: меняй только эту строку (мин, плавный рост, макс) */
+.topbar .brand-text, .topbar .brand-text b { font-size: var(--size-brand, clamp(28px, 3.6vw, 44px)); line-height: 1; }
+
+/* Размеры из src/fonts.config.ts (FONT_SIZES); без значения действуют прежние */
+.section-heading h2 { font-size: var(--size-heading, clamp(30px, 3.6vw, 48px)); }
+.card-copy h3 { font-size: var(--size-title, clamp(15px, 1.2vw, 18px)); }
+.card-bottom b { font-size: var(--size-price, clamp(15px, 1.2vw, 17px)); }
+.card-copy p { font-size: var(--size-body, 13px); }
+.detail-description { font-size: var(--size-body, 14px); }
+.filter-chip, .dd-button, .dd-menu li, .edit-content, .manual-add-button, .primary-button, .secondary-button, .category-link, .card-admin button, .contact-button { font-size: var(--size-ui, 12px); }
+
+.brand, .brand-text, .brand-text b, footer b,
+.section-heading h2, .modal-heading h2, .drawer-heading,
+.card-copy h3, .card-bottom b, .detail-specs b {
+  font-family: var(--font-display);
+}
+
+.filter-chip, .dd-button, .dd-menu li, .dd-caption, .edit-content, .manual-add-button,
+.primary-button, .secondary-button, .category-link, .card-admin button, .contact-button,
+.admin-link, .stock-label, .card-more, .count, .eyebrow, .sidebar-title, .drawer-label, .detail-specs small {
+  font-family: var(--font-ui);
+}
+
+/* Отдельные роли: цены и описания (идут после общих правил, поэтому перекрывают их) */
+.card-bottom b, .card-bottom b.price-empty, .spec-price b { font-family: var(--font-price); }
+.card-copy p, .detail-description, .catalog-subtitle, .settings-help { font-family: var(--font-desc); }
+
+/* Блок «О нас»: заголовки (about) и абзацы (para) */
+.about-copy h2, .about-gallery-title, .about-text h3, .about-text h4 { font-family: var(--font-about); }
+.about-text, .about-text p, .about-text ul, .about-text li { font-family: var(--font-para); }
+
+/* Страница товара: у каждого блока своя роль шрифта */
+.pp-buy h1 { font-family: var(--font-ptitle); }
+.pp-price b, .pp-price small { font-family: var(--font-pprice); }
+.pp-info h2, .pp-similar h2 { font-family: var(--font-phead); }
+.pp-description { font-family: var(--font-ptext); }
+.pp-specs dt, .pp-specs dd { font-family: var(--font-pspec); }
