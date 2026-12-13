@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node server/dev.mjs",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/package-site.mjs",
     "preview": "vite preview --host 0.0.0.0",
     "server": "node server/server.mjs",
     "test": "node --experimental-strip-types --test tests/"

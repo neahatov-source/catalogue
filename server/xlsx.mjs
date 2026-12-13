@@ -17,13 +17,20 @@ function crc32(buffer) {
   return (c ^ 0xffffffff) >>> 0
 }
 
-function zip(files) {
+export function zip(files, modifiedAt) {
+  // В ZIP дата и время записываются в формате DOS в оба заголовка файла.
+  const time = modifiedAt
+    ? (modifiedAt.getHours() << 11) | (modifiedAt.getMinutes() << 5) | (modifiedAt.getSeconds() >> 1)
+    : 0
+  const date = modifiedAt
+    ? ((modifiedAt.getFullYear() - 1980) << 9) | ((modifiedAt.getMonth() + 1) << 5) | modifiedAt.getDate()
+    : 0
   const parts = []
   const central = []
   let offset = 0
   for (const [name, content] of files) {
     const nameBuf = Buffer.from(name, 'utf8')
-    const raw = Buffer.from(content, 'utf8')
+    const raw = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8')
     const data = zlib.deflateRawSync(raw)
     const crc = crc32(raw)
     const local = Buffer.alloc(30)
@@ -31,6 +38,8 @@ function zip(files) {
     local.writeUInt16LE(20, 4)
     local.writeUInt16LE(0x0800, 6)
     local.writeUInt16LE(8, 8)
+    local.writeUInt16LE(time, 10)
+    local.writeUInt16LE(date, 12)
     local.writeUInt32LE(crc, 14)
     local.writeUInt32LE(data.length, 18)
     local.writeUInt32LE(raw.length, 22)
@@ -42,6 +51,8 @@ function zip(files) {
     entry.writeUInt16LE(20, 6)
     entry.writeUInt16LE(0x0800, 8)
     entry.writeUInt16LE(8, 10)
+    entry.writeUInt16LE(time, 12)
+    entry.writeUInt16LE(date, 14)
     entry.writeUInt32LE(crc, 16)
     entry.writeUInt32LE(data.length, 20)
     entry.writeUInt32LE(raw.length, 24)

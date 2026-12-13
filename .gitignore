@@ -1,5 +1,7 @@
 node_modules/
 dist/
+/ahatov-update.zip
+/ahatov-update.zip.tmp
 .idea/
 .env
 *.log
