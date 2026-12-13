@@ -72,7 +72,7 @@ button, input, textarea, select { font-family: var(--font-body); }
 
 .filter-chip, .dd-button, .dd-menu li, .dd-caption, .edit-content, .manual-add-button,
 .primary-button, .secondary-button, .category-link, .card-admin button, .contact-button,
-.admin-link, .stock-label, .card-more, .count, .eyebrow, .sidebar-title, .drawer-label, .detail-specs small {
+.admin-link, .stock-label, .count, .eyebrow, .sidebar-title, .drawer-label, .detail-specs small {
   font-family: var(--font-ui);
 }
 

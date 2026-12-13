@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { observeCards } from './reveal'
 import {
-  Search, Plus, X, Pencil, Trash2, ChevronRight, LockKeyhole, Lock, Settings,
+  Search, Plus, X, Pencil, Trash2, ArrowUpRight, ChevronRight, LockKeyhole, Lock, Settings,
   Image as ImageIcon, RefreshCw, Save, ArrowDownWideNarrow,
   Eye, EyeOff, Tag, Layers, SlidersHorizontal, Check, Star, Phone, ChevronDown, Sun, Moon, Palette, ChevronUp, History, MapPin, Copy
 } from 'lucide-react'
@@ -506,24 +507,6 @@ export default function App() {
       document.documentElement.classList.remove('in-catalog')
     }
   }, [loaded, minWaitDone])
-  // Высота затемняющего градиента: от верха страницы почти до блока поиска.
-  useEffect(() => {
-    if (!loaded || !minWaitDone) return
-    const main = document.getElementById('top')
-    const dim = main?.querySelector<HTMLElement>('.top-dim')
-    if (!main || !dim) return
-    const measure = () => {
-      const search = main.querySelector<HTMLElement>('.search-wrap')
-      if (!search) return
-      const h = search.getBoundingClientRect().top - main.getBoundingClientRect().top - 24
-      dim.style.setProperty('--dim-h', Math.max(0, h) + 'px')
-    }
-    measure()
-    window.addEventListener('resize', measure)
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
-    observer?.observe(main)
-    return () => { window.removeEventListener('resize', measure); observer?.disconnect() }
-  }, [loaded, minWaitDone])
   const anyModalOpen = contactsOpen || accessOpen || productDialog || contentDialog || settingsOpen || filterMenuOpen || aboutOpen || infoEdit !== null
   useEffect(() => {
     document.documentElement.classList.toggle('modal-open', anyModalOpen)
@@ -713,6 +696,11 @@ export default function App() {
   const [extraPages, setExtraPages] = useState(0)
   useEffect(() => { setExtraPages(0) }, [search, selectedCategory, sortOrder, showFavoritesOnly, pageSize, filters])
   const shownLimit = pageSize * (1 + extraPages)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const catalogVisible = loaded && minWaitDone && !detail && !aboutPage && !infoPage
+  useEffect(() => {
+    if (catalogVisible) return observeCards(gridRef.current)
+  }, [visible, shownLimit, catalogVisible])
   // Бесконечная прокрутка: маркер в конце списка подгружает следующую порцию заранее. Зависимость от extraPages перезапускает проверку после каждой порции.
   // Колбэк-реф через состояние: маркер монтируется позже экрана загрузки, обычный ref эффект бы не заметил.
   const [moreEl, setMoreEl] = useState<HTMLDivElement | null>(null)
@@ -1331,12 +1319,11 @@ export default function App() {
     {infoPage && !detail && !aboutPage && <InfoPage key={infoPage} enter={aboutEnter.current} page={infoPage} brand={content.brand} text={infoTexts[infoPage] ?? defaultInfoText(infoPage)} seller={seller} isAdmin={isAdmin} hasContacts={contacts.length > 0} onEdit={() => openInfoEditor(infoPage)} onContacts={() => setContactsOpen(true)} onCatalog={goCatalog}/>}
 
     <main id="top" hidden={Boolean(detail) || aboutPage || Boolean(infoPage)}>
-      <div className="top-dim" aria-hidden="true"/>
       <section className="catalog-section" id="catalog">
-        <div className="section-heading">
-          <div><h2>{content.catalogTitle}</h2>{content.subtitle && <p className="catalog-subtitle">{content.subtitle}</p>}</div>
+        {(content.catalogTitle || content.subtitle || isAdmin) && <div className="section-heading">
+          <div>{content.catalogTitle && <h2>{content.catalogTitle}</h2>}{content.subtitle && <p className="catalog-subtitle">{content.subtitle}</p>}</div>
           <div className="heading-right">{isAdmin && <button className="edit-content" onClick={openContentEditor}><Pencil size={14}/> Тексты</button>}</div>
-        </div>
+        </div>}
         <div className="search-wrap" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSuggestOpen(false) }}>
           <div className="catalog-search" role="search"><Search size={18}/><input name="f1" ref={searchRef} role="combobox" aria-expanded={suggestOpen && search.trim().length > 0} aria-controls="search-suggestions" aria-autocomplete="list" autoComplete="off" enterKeyHint="search" value={search} placeholder="Поиск" aria-label="Поиск по каталогу"
             onChange={event => { setSearch(event.target.value); setSuggestOpen(true); setSuggestIndex(-1) }}
@@ -1407,7 +1394,7 @@ export default function App() {
               if (!chips.length) return null
               return <div className="active-filters">{chips.map(chip => <span className="filter-tag" key={chip.key}>{chip.label}<button type="button" onClick={chip.remove} aria-label={`Убрать фильтр: ${chip.label}`}><X size={13}/></button></span>)}<button type="button" className="reset-filters" onClick={() => { resetFilters(); setShowFavoritesOnly(false); pickCategory('Все') }}>Сбросить все</button></div>
             })()}
-            {visible.length ? <div className={`product-grid ${columnCount === 'auto' ? '' : `cols-${columnCount}`}`}>{visible.slice(0, shownLimit).map(product => <article className={`product-card ${product.hidden ? 'product-hidden' : ''}`} key={product.id}>
+            {visible.length ? <div ref={gridRef} className={`product-grid ${columnCount === 'auto' ? '' : `cols-${columnCount}`}`}>{visible.slice(0, shownLimit).map(product => <article className={`product-card ${product.hidden ? 'product-hidden' : ''}`} key={product.id}>
               <button className="card-open" onClick={() => openDetail(product)}>
                 <div className="card-image">
                   {imageUrls[product.id] ? <img src={imageUrls[product.id]} alt={product.name} width={400} height={400} loading="lazy" decoding="async"/> : <div className="image-placeholder"><ImageIcon size={42}/><span>{product.imageMissing ? 'ПОКА НЕТ ФОТО' : 'ФОТОГРАФИЯ'}</span></div>}
@@ -1415,10 +1402,13 @@ export default function App() {
                   {product.hidden && <span className="hidden-label">СКРЫТО</span>}
                   {product.availability && product.availability !== 'in-stock' && <span className="stock-label">{STATUS_LABEL[product.availability]}</span>}
                 </div>
-                <div className="card-copy"><h3><Highlight text={product.name} query={search}/></h3><p>{product.description || product.subcategory || (product.material ? `Материал: ${product.material}` : 'Описание скоро появится')}</p>
-                  {product.tags && product.tags.length > 0 && <div className="product-tags">{product.tags.slice(0, 3).map(tag => <span key={tag}>{tag}</span>)}</div>}
-                  <div className="card-bottom"><b className={product.price ? '' : 'price-empty'}>{formatPrice(product.price) || 'Пока нет цены'}{product.unit ? ` / ${product.unit}` : ''}</b></div>
-                  <span className="card-more">Подробнее <ChevronRight size={16}/></span>
+                <div className="card-copy">
+                  <h3><Highlight text={product.name} query={search}/></h3>
+                  {(product.description || product.subcategory || product.material) && <p>{product.description || product.subcategory || product.material}</p>}
+                  <div className="card-bottom">
+                    <b className={product.price ? '' : 'price-empty'}>{formatPrice(product.price) || 'Пока нет цены'}{product.unit ? ` / ${product.unit}` : ''}</b>
+                    <ArrowUpRight className="card-arrow" size={19} aria-hidden="true"/>
+                  </div>
                 </div>
               </button>
               {isAdmin && <div className="card-admin"><button onClick={() => startEdit(product)}><Pencil size={14}/> Изменить</button><button onClick={() => duplicateProduct(product)}><Copy size={14}/> Дублировать</button><button onClick={() => toggleHidden(product)}>{product.hidden ? <Eye size={14}/> : <EyeOff size={14}/>} {product.hidden ? 'Показать' : 'Скрыть'}</button><button onClick={() => removeProduct(product)}><Trash2 size={14}/> Удалить</button></div>}
@@ -1432,7 +1422,7 @@ export default function App() {
         <div className="recent-row">{recentProducts.map(product => <button type="button" key={product.id} className="recent-item" onClick={() => openDetail(product)}><span className="recent-thumb">{imageUrls[product.id] ? <img src={imageUrls[product.id]} alt="" width={96} height={96} loading="lazy"/> : <ImageIcon size={22}/>}</span><b>{product.name}</b><small>{formatPrice(product.price) || product.category}</small></button>)}</div>
       </section>}
     </main>
-    {detail && <ProductPage product={detail} products={shopProducts} imageUrls={imageUrls} specLabels={Object.fromEntries(profile.fields.map(field => [field.key, field.label]))} favorites={favorites} isAdmin={isAdmin} hasContacts={contacts.length > 0} contactLabel={content.contactLabel} siteName={content.brand} onBack={closeDetail} onOpen={openDetail} onToggleFavorite={toggleFavorite} onContacts={() => setContactsOpen(true)} onCopyLink={product => void copyProductLink(product)} onCopySku={sku => void copySku(sku)} onEdit={startEdit} onToggleHidden={toggleHidden}/>}
+    {detail && <ProductPage key={detail.id} product={detail} products={shopProducts} imageUrls={imageUrls} specLabels={Object.fromEntries(profile.fields.map(field => [field.key, field.label]))} favorites={favorites} isAdmin={isAdmin} hasContacts={contacts.length > 0} contactLabel={content.contactLabel} siteName={content.brand} onBack={closeDetail} onOpen={openDetail} onToggleFavorite={toggleFavorite} onContacts={() => setContactsOpen(true)} onCopyLink={product => void copyProductLink(product)} onCopySku={sku => void copySku(sku)} onEdit={startEdit} onToggleHidden={toggleHidden}/>}
 
     <footer><b>{content.brand}</b><span className="footer-text">{content.footerText}</span><span>© {new Date().getFullYear()}</span><button type="button" className="admin-link" onClick={() => openInfo('offer')}>{INFO_TITLES.offer}</button><button type="button" className="admin-link" onClick={() => openInfo('print')}>{INFO_TITLES.print}</button><button type="button" className="admin-link wall-toggle" aria-pressed={wallPaused} onClick={() => { const next = !wallPaused; setWallPaused(next); document.documentElement.classList.toggle('wall-paused', next) }}>{wallPaused ? 'Запустить фон' : 'Остановить фон'}</button>{isAdmin && <button className="admin-link" onClick={openEditAccess} aria-label={isAdmin ? 'Выключить редактирование' : 'Включить редактирование'} title={isAdmin ? 'Завершить редактирование' : 'Режим редактирования'}>{isAdmin ? <Lock size={14}/> : <LockKeyhole size={14}/>}<span>Выйти из админки</span></button>}</footer>
 

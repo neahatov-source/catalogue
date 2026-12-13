@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Image as ImageIcon, Link2, Pencil, Phone, Star, X, ZoomIn } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Image as ImageIcon, Link2, Pencil, Phone, Star, X, ZoomIn } from 'lucide-react'
 import type { Availability, Product } from './types'
 import { formatPrice } from './profiles'
 
@@ -34,19 +34,19 @@ function setMeta(selector: string, attr: 'name' | 'property', key: string, value
   return () => { if (created) el!.remove(); else if (previous !== null) el!.setAttribute('content', previous) }
 }
 
-/** Страница товара: галерея слева, покупка справа, ниже описание, характеристики и похожие товары. */
+/** Галерея и информация о товаре, ниже — похожие товары. */
 export default function ProductPage(props: Props) {
   const { product, products, imageUrls, specLabels, favorites, isAdmin, hasContacts, contactLabel, siteName } = props
   const [index, setIndex] = useState(0)
   const [zoom, setZoom] = useState<number | null>(null)
   const [fade, setFade] = useState(false)
+  const [favoriteClicked, setFavoriteClicked] = useState(false)
 
   const pictures = useMemo(() => [
     ...((product.imageUrl || imageUrls[product.id]) ? [{ id: 'main', label: 'Основное фото', url: product.imageUrl || imageUrls[product.id] || '' }] : []),
     ...(product.gallery || []).map((item, i) => ({ id: item.id || String(i), label: item.label || `Фото ${i + 2}`, url: item.imageUrl || '' }))
   ].filter(item => item.url), [product, imageUrls])
 
-  useEffect(() => { setIndex(0); setZoom(null); setFade(false) }, [product.id])
   const current = pictures[Math.min(index, Math.max(0, pictures.length - 1))]
   const step = (delta: number) => { setFade(true); setIndex(i => (i + delta + pictures.length) % pictures.length) }
   const stepZoom = (delta: number) => setZoom(z => z === null ? null : (z + delta + pictures.length) % pictures.length)
@@ -140,8 +140,8 @@ export default function ProductPage(props: Props) {
 
   return <article className="pp" itemScope itemType="https://schema.org/Product">
     <nav className="pp-crumbs" aria-label="Навигация">
-      <span className="pp-trail">{product.category}</span>
-      <button type="button" className="icon-button pp-close" onClick={props.onBack} aria-label="Закрыть и вернуться в каталог" title="Вернуться в каталог"><X size={22}/></button>
+      <button type="button" className="pp-back" onClick={props.onBack} aria-label="Вернуться в каталог"><ArrowLeft size={18}/> Каталог</button>
+      {product.category && <><ChevronRight size={14} aria-hidden="true"/><span className="pp-trail">{product.category}</span></>}
     </nav>
     <div className="pp-main">
       <section className="pp-gallery" aria-label="Фотографии товара">
@@ -162,34 +162,51 @@ export default function ProductPage(props: Props) {
       </section>
 
       <section className="pp-buy">
-        <h1 itemProp="name">{product.name}{product.hidden && <span className="tg-badge pp-hidden">скрыто</span>}</h1>
-        {product.sku && <button type="button" className="sku-copy pp-sku" onClick={() => props.onCopySku(product.sku || '')} title="Скопировать артикул" aria-label={`Скопировать артикул ${product.sku}`}><span>Арт. <span itemProp="sku" translate="no">{product.sku}</span></span><Copy size={14}/></button>}
-        <div className="pp-price"><b>{formatPrice(product.price) || 'Цена не указана'}</b>{product.price && product.unit ? <small> / {product.unit}</small> : null}</div>
-        <span className={`stock-badge stock-${availability}`}>{STATUS[availability]}</span>
-
-        <div className="pp-actions">
-          <button type="button" className="secondary-button" onClick={() => props.onToggleFavorite(product.id)} aria-pressed={fav}><Star size={15} fill={fav ? 'currentColor' : 'none'}/>{fav ? 'В избранном' : 'В избранное'}</button>
-          <button type="button" className="secondary-button" onClick={() => props.onCopyLink(product)}><Link2 size={15}/> Ссылка</button>
-          {hasContacts && <button type="button" className="secondary-button" onClick={props.onContacts}><Phone size={15}/> {contactLabel || 'Связаться'}</button>}
+        <header className="pp-title">
+          {product.sku && <button type="button" className="sku-copy pp-sku" onClick={() => props.onCopySku(product.sku || '')} title="Скопировать артикул" aria-label={`Скопировать артикул ${product.sku}`}><span>Арт. <span itemProp="sku" translate="no">{product.sku}</span></span><Copy size={14}/></button>}
+          <h1 itemProp="name">{product.name}{product.hidden && <span className="tg-badge pp-hidden">скрыто</span>}</h1>
+        </header>
+        <div className="pp-offer">
+          <div className="pp-price"><b>{formatPrice(product.price) || 'Цена не указана'}</b>{product.price && product.unit ? <small> / {product.unit}</small> : null}</div>
+          <span className={`stock-badge stock-${availability}`}>{STATUS[availability]}</span>
+        </div>
+        <div className="pp-actions pp-tools">
+          {hasContacts && <button type="button" className="primary-button pp-contact" onClick={props.onContacts}><Phone size={17}/> {contactLabel || 'Связаться'}</button>}
+          <button type="button" className={`secondary-button pp-favorite${favoriteClicked ? ' is-added' : ''}`}
+            onClick={() => { setFavoriteClicked(true); props.onToggleFavorite(product.id) }} aria-pressed={fav}>
+            <Star size={17} fill={fav ? 'currentColor' : 'none'}/>{fav ? 'В избранном' : 'В избранное'}
+          </button>
+          <button type="button" className="secondary-button pp-share" onClick={() => props.onCopyLink(product)} title="Скопировать ссылку" aria-label="Скопировать ссылку на товар"><Link2 size={17}/> Ссылка</button>
         </div>
         {isAdmin && <div className="pp-actions">
           <button type="button" className="secondary-button" onClick={() => props.onToggleHidden(product)}>{product.hidden ? <Eye size={15}/> : <EyeOff size={15}/>} {product.hidden ? 'Показать на витрине' : 'Скрыть с витрины'}</button>
           <button type="button" className="primary-button" onClick={() => props.onEdit(product)}><Pencil size={15}/> Изменить</button>
         </div>}
+        {(product.description || specs.length > 0) && <div className="pp-info">
+          {product.description && <section>
+            <h2>Описание</h2>
+            <p className="detail-description pp-description" itemProp="description">{product.description}</p>
+          </section>}
+          {specs.length > 0 && <section>
+            <h2>Характеристики</h2>
+            <dl className="pp-specs">{specs.map(([label, value], i) => <div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+          </section>}
+        </div>}
       </section>
     </div>
-
-    {(product.description || specs.length > 0) && <div className="pp-info">
-      {product.description && <section><h2>Описание</h2><p className="detail-description pp-description" itemProp="description">{product.description}</p></section>}
-      {specs.length > 0 && <section><h2>Характеристики</h2><dl className="pp-specs">{specs.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></section>}
-    </div>}
 
     {similar.length > 0 && <section className="pp-similar" aria-label="Смотрите также">
       <h2>Смотрите также</h2>
       <div className="pp-similar-grid">{similar.map(item => <article className="product-card" key={item.id}>
         <button type="button" className="card-open" onClick={() => props.onOpen(item)}>
           <div className="card-image">{imageUrls[item.id] ? <img src={imageUrls[item.id]} alt={item.name} width={400} height={400} loading="lazy" decoding="async"/> : <div className="image-placeholder"><ImageIcon size={42}/><span>{item.imageMissing ? 'ПОКА НЕТ ФОТО' : 'ФОТОГРАФИЯ'}</span></div>}</div>
-          <div className="card-copy"><h3>{item.name}</h3><div className="card-bottom"><b className={item.price ? '' : 'price-empty'}>{formatPrice(item.price) || 'Пока нет цены'}{item.unit ? ` / ${item.unit}` : ''}</b></div></div>
+          <div className="card-copy">
+            <h3>{item.name}</h3>
+            <div className="card-bottom">
+              <b className={item.price ? '' : 'price-empty'}>{formatPrice(item.price) || 'Пока нет цены'}{item.unit ? ` / ${item.unit}` : ''}</b>
+              <ArrowUpRight className="card-arrow" size={19} aria-hidden="true"/>
+            </div>
+          </div>
         </button>
       </article>)}</div>
     </section>}

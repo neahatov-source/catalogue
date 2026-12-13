@@ -4,7 +4,6 @@ import App from './App'
 import './styles.css'
 import './fonts.css'
 import './fontLoader'
-import './reveal'
 import { applyCachedAppearance } from './appearance'
 
 // Мгновенно применяет последний сохранённый вид, пока каталог ещё грузится с сервера.
