@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import {
   Search, Plus, X, Pencil, Trash2, ChevronRight, LockKeyhole, Lock, Settings,
   Image as ImageIcon, RefreshCw, Save, ArrowDownWideNarrow,
-  Eye, EyeOff, Tag, Layers, SlidersHorizontal, Check, Star, Phone, ChevronDown, Sun, Moon, Palette, ChevronUp, History, MapPin
+  Eye, EyeOff, Tag, Layers, SlidersHorizontal, Check, Star, Phone, ChevronDown, Sun, Moon, Palette, ChevronUp, History, MapPin, Copy
 } from 'lucide-react'
 import {
   EMPTY_FILTERS, RECENT_KEY, RECENT_LIMIT,
@@ -19,7 +19,7 @@ import type { CatalogState, GoogleSheetsConfig } from './storage'
 import { importGoogleSheetsCatalog } from './googleSheetsImport'
 import type { Product, ProductImage, CatalogProfile, CatalogTemplate, Availability } from './types'
 import { createProfile, migrateProfile, formatPrice, normalizeCategories, parsePrice, TEMPLATE_LABELS } from './profiles'
-import { isCloudConfigured, loadCloudCatalog, saveCloudCatalog, signInAdmin, signOutAdmin, refreshAdminSession, uploadCloudImage } from './cloud'
+import { isCloudConfigured, loadCloudCatalog, saveCloudCatalog, signInAdmin, signOutAdmin, refreshAdminSession, uploadCloudImage, downloadCatalogXlsx } from './cloud'
 
 import { CONTACT_TYPES, contactHref, parseContacts, serializeContacts } from './contacts'
 import { fontsReady as loadedFonts } from './fontLoader'
@@ -28,6 +28,8 @@ import type { Appearance } from './appearance'
 import AppearancePanel from './AppearancePanel'
 import VisualEditor from './VisualEditor'
 import { AboutSection, parseAbout, serializeAbout } from './about'
+import { InfoPage, infoPageFromPath, INFO_TITLES, parseInfoTexts, buildPagesJson, defaultInfoText, parseSeller, serializeSeller, DEFAULT_SELLER, SELLER_KIND_LABELS } from './infoPages'
+import type { InfoPageKey, Seller } from './infoPages'
 import type { About } from './about'
 import { ensureCodes, findByCode } from './productCode'
 import ProductPage from './ProductPage'
@@ -44,6 +46,7 @@ const DEFAULT_CONTENT = {
   contactsJson: '',
   appearanceJson: '',
   aboutJson: '',
+  pagesJson: '',
   pageSize: ''
 }
 type SiteContent = typeof DEFAULT_CONTENT
@@ -216,8 +219,8 @@ export default function App() {
     const top = wrap.getBoundingClientRect().top
     const header = document.querySelector('.topbar') as HTMLElement | null
     const headerH = header ? header.offsetHeight : 64
-    // Прокрутка вниз прячет шапку, прокрутка вверх возвращает её, поэтому отступ разный.
-    const gap = top > 0 ? 12 : headerH + 12
+    // Шапка может вернуться во время прокрутки, поэтому строку всегда ставим ниже неё.
+    const gap = headerH + 12
     const delta = top - gap
     if (Math.abs(delta) < 8) return
     window.scrollTo({ top: Math.max(0, window.scrollY + delta), behavior: 'smooth' })
@@ -232,6 +235,9 @@ export default function App() {
     window.setTimeout(() => { input.focus({ preventScroll: true }); setSuggestOpen(true) }, 380)
   }
   const [aboutOpen, setAboutOpen] = useState(false)
+  const [infoEdit, setInfoEdit] = useState<InfoPageKey | null>(null)
+  const [infoDraft, setInfoDraft] = useState('')
+  const [sellerDraft, setSellerDraft] = useState<Seller>(DEFAULT_SELLER)
   useEffect(() => { writeIds(RECENT_KEY, recentIds) }, [recentIds])
   const [isAdmin, setIsAdmin] = useState(false)
   const [accessOpen, setAccessOpen] = useState(false)
@@ -243,6 +249,7 @@ export default function App() {
   const [galleryFiles, setGalleryFiles] = useState<File[]>([])
   const [accessError, setAccessError] = useState('')
   const [editing, setEditing] = useState<Product | null>(null)
+  const [duplicateSource, setDuplicateSource] = useState<Product | null>(null)
   const [form, setForm] = useState<ProductForm>(BLANK)
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [mainRemoved, setMainRemoved] = useState(false)
@@ -251,6 +258,16 @@ export default function App() {
   const [detail, setDetail] = useState<Product | null>(null)
   // «О нас» — отдельная страница по адресу /about, живёт в истории браузера как и страница товара.
   const [aboutPage, setAboutPage] = useState(() => /^\/about\/?$/.test(window.location.pathname))
+  // Страницы «Заказная печать» (/print) и «Оферта» (/offer).
+  const [infoPage, setInfoPage] = useState<InfoPageKey | null>(() => infoPageFromPath(window.location.pathname))
+  useEffect(() => { if (detail || aboutPage) setInfoPage(null) }, [detail, aboutPage])
+  const [navOpen, setNavOpen] = useState(false)
+  useEffect(() => {
+    if (!infoPage) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.documentElement.classList.contains('modal-open')) closeInfo() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [infoPage])
   const [productDialog, setProductDialog] = useState(false)
   const [wallPaused, setWallPaused] = useState(false)
   const [contentDialog, setContentDialog] = useState(false)
@@ -299,7 +316,7 @@ export default function App() {
   // После переключения каталог/«О нас»/товар скролл-события от смены высоты документа не должны показывать «Наверх».
   const topSuppressUntil = useRef(0)
   useLayoutEffect(() => {
-    const overlay = Boolean(detail) || aboutPage
+    const overlay = Boolean(detail) || aboutPage || Boolean(infoPage)
     topSuppressUntil.current = performance.now() + 500
     setShowTop(false)
     if (overlay) window.scrollTo({ top: 0, behavior: 'instant' })
@@ -309,8 +326,8 @@ export default function App() {
       requestAnimationFrame(() => window.scrollTo({ top: y, behavior: 'instant' }))
     }
     wasOverlay.current = overlay
-    if (!aboutPage) aboutEnter.current = false
-  }, [detail?.id, aboutPage])
+    if (!aboutPage && !infoPage) aboutEnter.current = false
+  }, [detail?.id, aboutPage, infoPage])
   // Страница «О нас»: открывается сверху, Escape возвращает в каталог (если не открыто другое окно).
   useEffect(() => {
     if (!aboutPage) return
@@ -507,7 +524,7 @@ export default function App() {
     observer?.observe(main)
     return () => { window.removeEventListener('resize', measure); observer?.disconnect() }
   }, [loaded, minWaitDone])
-  const anyModalOpen = contactsOpen || accessOpen || productDialog || contentDialog || settingsOpen || filterMenuOpen || aboutOpen
+  const anyModalOpen = contactsOpen || accessOpen || productDialog || contentDialog || settingsOpen || filterMenuOpen || aboutOpen || infoEdit !== null
   useEffect(() => {
     document.documentElement.classList.toggle('modal-open', anyModalOpen)
     return () => document.documentElement.classList.remove('modal-open')
@@ -517,6 +534,7 @@ export default function App() {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       if (contactsOpen) setContactsOpen(false)
+      else if (infoEdit !== null) setInfoEdit(null)
       else if (aboutOpen) setAboutOpen(false)
       else if (accessOpen) setAccessOpen(false)
       else if (productDialog) setProductDialog(false)
@@ -526,7 +544,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [anyModalOpen, contactsOpen, accessOpen, productDialog, contentDialog, settingsOpen, filterMenuOpen, aboutOpen])
+  }, [anyModalOpen, contactsOpen, accessOpen, productDialog, contentDialog, settingsOpen, filterMenuOpen, aboutOpen, infoEdit])
   useEffect(() => {
     let lastY = window.scrollY
     let acc = 0
@@ -534,11 +552,16 @@ export default function App() {
     const update = () => {
       ticking = false
       const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
-      const y = Math.min(Math.max(0, window.scrollY), max)
+      const rawY = window.scrollY
+      const y = Math.min(Math.max(0, rawY), max)
       const delta = y - lastY
       lastY = y
+      // iOS: резиновая прокрутка у краёв и клавиатура дают ложные события, шапку не трогаем.
+      if (rawY < 0 || rawY > max) return
+      const active = document.activeElement
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) { acc = 0; return }
       if (y <= 80) { acc = 0; setHeaderHidden(false); return }
-      if (delta === 0) return
+      if (Math.abs(delta) < 2) return
       if (Math.sign(delta) !== Math.sign(acc)) acc = 0
       acc += delta
       if (acc > 48) { setHeaderHidden(true); acc = 0 }
@@ -711,7 +734,7 @@ export default function App() {
       if (match) { try { code = decodeURIComponent(match[1]) } catch { code = match[1] } }
       const opened = code ? findByCode(ensureCodes(productsRef.current), code) : undefined
       setDetail(opened || null)
-      setAboutPage(/^\/about\/?$/.test(window.location.pathname))
+      setAboutPage(/^\/about\/?$/.test(window.location.pathname)); setInfoPage(infoPageFromPath(window.location.pathname))
       setFilterMenuOpen(Boolean(state?.ostMenu))
     }
     window.addEventListener('popstate', onPop)
@@ -757,10 +780,14 @@ export default function App() {
     const root = document.documentElement
     const start = (document as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } }).startViewTransition
     if (!start || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setTheme(next); return }
+    // outerWidth/outerHeight не меняются при появлении/скрытии адресной строки на мобильных,
+    // поэтому радиус, снятый один раз, остаётся валидным до конца анимации и круг не «замирает».
     const rect = button.getBoundingClientRect()
     const x = rect.left + rect.width / 2
     const y = rect.top + rect.height / 2
-    const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))
+    const vw = Math.max(window.innerWidth, window.outerWidth || 0)
+    const vh = Math.max(window.innerHeight, window.outerHeight || 0)
+    const radius = Math.hypot(Math.max(x, vw - x), Math.max(y, vh - y))
     root.style.setProperty('--theme-x', `${x}px`)
     root.style.setProperty('--theme-y', `${y}px`)
     root.style.setProperty('--theme-r', `${radius}px`)
@@ -769,8 +796,24 @@ export default function App() {
     void transition.finished.finally(() => root.classList.remove('theme-switching'))
   }
 
+  function openInfo(key: InfoPageKey) {
+    if (infoPage === key) { window.scrollTo({ top: 0, behavior: 'smooth' }); return }
+    if (!detail && !aboutPage && !infoPage) listScrollRef.current = window.scrollY
+    aboutEnter.current = true
+    history.pushState({ ostInfo: key }, '', '/' + key); setNavOpen(false)
+    setDetail(null)
+    setAboutPage(false)
+    setInfoPage(key)
+  }
+
+  function closeInfo() {
+    if (history.state?.ostInfo) { history.back(); return }
+    if (infoPageFromPath(window.location.pathname)) history.replaceState(null, '', '/')
+    setInfoPage(null)
+  }
+
   function openAbout() {
-    if (aboutPage) return
+    if (aboutPage) { window.scrollTo({ top: 0, behavior: 'smooth' }); return }
     aboutEnter.current = true
     if (!detail) listScrollRef.current = window.scrollY
     history.pushState({ ostAbout: true }, '', '/about')
@@ -782,6 +825,16 @@ export default function App() {
     if (history.state?.ostAbout) { history.back(); return }
     if (window.location.pathname.startsWith('/about')) history.replaceState(null, '', '/')
     setAboutPage(false)
+  }
+
+  // Переход строго в каталог из любой страницы (товар, «О нас», оферта, печать), без history.back().
+  function goCatalog() {
+    if (history.state?.ostDetail || history.state?.ostAbout || history.state?.ostInfo || /^\/(about|print|offer|product)/.test(window.location.pathname)) history.replaceState(null, '', '/')
+    listScrollRef.current = 0
+    setDetail(null)
+    setAboutPage(false)
+    setInfoPage(null)
+    setNavOpen(false)
   }
 
   function goCatalogFromAbout() {
@@ -818,6 +871,7 @@ export default function App() {
 
   function startAdd() {
     setEditing(null)
+    setDuplicateSource(null)
     setForm({ ...BLANK, category: categories[0] || 'Без категории', specs: {} })
     setImageFile(null)
     setGalleryFiles([])
@@ -828,6 +882,7 @@ export default function App() {
 
   function startEdit(product: Product) {
     setEditing(product)
+    setDuplicateSource(null)
     setForm({
       name: product.name, sku: product.sku || '', category: product.category || categories[0] || 'Без категории',
       subcategory: product.subcategory || '', description: product.description || '', price: product.price || '',
@@ -847,8 +902,11 @@ export default function App() {
     if (!isAdmin || !form.name.trim()) return
     if (!isCloudConfigured || !cloudToken) { showNotice('Нет подключения к серверу. Изменения не сохранены.'); return }
     try {
-      let imageId = mainRemoved ? undefined : editing?.imageId
-      let imageUrl = mainRemoved ? '' : (editing?.imageUrl || '')
+      // A duplicate reuses the source images but is saved as a new manual card.
+      const origin = editing || duplicateSource
+      const fallbackImageUrl = origin && !origin.imageUrl ? (imageUrls[origin.id] || '') : ''
+      let imageId = mainRemoved ? undefined : origin?.imageId
+      let imageUrl = mainRemoved ? '' : (origin?.imageUrl || fallbackImageUrl)
       if (imageFile) {
         imageUrl = await uploadCloudImage(imageFile, cloudToken)
         imageId = undefined
@@ -867,11 +925,14 @@ export default function App() {
         tags: splitList(form.tags),
         variants: splitList(form.variants),
         specs: Object.fromEntries(Object.entries(form.specs).map(([key, value]) => [key, value.trim()]).filter(([, value]) => value)),
-        id: editing?.id || makeId(), code: editing?.code, imageId, imageUrl, gallery, imageMissing: !(imageId || imageUrl || gallery.length),
-        priceOverride: editing?.source === 'google-sheets' || editing?.source === 'excel'
+        // A copy is a new card: fresh id and no inherited short code, so ensureCodes assigns a unique one.
+        id: editing?.id || makeId(), code: editing ? editing.code : undefined, imageId, imageUrl, gallery, imageMissing: !(imageId || imageUrl || gallery.length),
+        priceOverride: editing && (editing.source === 'google-sheets' || editing.source === 'excel')
           ? Boolean(editing.priceOverride || form.price !== editing.price)
           : true,
-        source: editing?.source || 'manual', sourceRow: editing?.sourceRow,
+        // A copy is a standalone manual card: no import source/sync fields, so a later
+        // spreadsheet import neither overwrites nor removes it.
+        source: duplicateSource ? 'manual' : (editing?.source || 'manual'), sourceRow: editing?.sourceRow,
         sourceImageUrl: editing?.sourceImageUrl,
         // Any manual edit protects this imported card from future spreadsheet overwrites.
         syncLocked: Boolean(editing?.syncLocked || editing?.source === 'google-sheets' || editing?.source === 'excel'),
@@ -882,10 +943,30 @@ export default function App() {
       setCategories(previous => normalizeCategories([...previous, item.category]))
       setDetail(item)
       setProductDialog(false)
+      if (!editing) setDuplicateSource(null)
       showNotice('Карточка сохранена')
     } catch {
       showNotice('Не удалось сохранить карточку')
     }
+  }
+
+  // Copy as a brand-new manual card: fresh id/code by the existing save path,
+  // and no sync fields, so a later spreadsheet import cannot touch the copy.
+  function duplicateProduct(product: Product) {
+    setEditing(null)
+    setForm({
+      name: `${product.name} (копия)`, sku: product.sku || '', category: product.category || categories[0] || 'Без категории',
+      subcategory: product.subcategory || '', description: product.description || '', price: product.price || '',
+      dimensions: product.dimensions || '', material: product.material || '', unit: product.unit || '',
+      tags: (product.tags || []).join(', '), variants: (product.variants || []).join(', '),
+      availability: product.availability || 'in-stock', specs: { ...(product.specs || {}) }
+    })
+    setDuplicateSource(product)
+    setImageFile(null)
+    setGalleryFiles([])
+    setMainRemoved(false)
+    setEditGallery((product.gallery || []).map(item => ({ ...item })))
+    setProductDialog(true)
   }
 
   async function removeProduct(product: Product) {
@@ -948,6 +1029,28 @@ export default function App() {
       showNotice(aboutDraft.enabled ? 'Блок «О нас» сохранён и показывается' : 'Блок «О нас» сохранён, но скрыт')
     } catch (error) {
       showNotice(`«О нас» НЕ сохранено: ${error instanceof Error ? error.message : 'ошибка сервера'}`)
+    }
+  }
+
+  // Тексты «Оферта» и «Заказная печать» и реквизиты продавца: лежат в content.pagesJson, пусто = текст по умолчанию.
+  const infoTexts = useMemo(() => parseInfoTexts(content.pagesJson), [content.pagesJson])
+  const seller = useMemo(() => parseSeller(content.pagesJson), [content.pagesJson])
+  function openInfoEditor(key: InfoPageKey) { setInfoDraft(infoTexts[key] ?? defaultInfoText(key)); setSellerDraft(seller); setInfoEdit(key) }
+  async function saveInfoText(event: FormEvent) {
+    event.preventDefault()
+    if (!infoEdit) return
+    const key = infoEdit
+    const next = { ...infoTexts }
+    if (!infoDraft.trim() || infoDraft.trim() === defaultInfoText(key).trim()) delete next[key]; else next[key] = infoDraft
+    const nextContent: SiteContent = { ...content, pagesJson: buildPagesJson(next, serializeSeller(sellerDraft), content.pagesJson) }
+    setContent(nextContent)
+    setInfoEdit(null)
+    try {
+      if (!cloudToken) throw new Error('Нет активной сессии администратора. Войди заново.')
+      await saveCloudCatalog({ products, categories, content: nextContent, excelConfig: sheetsConfig, profile }, cloudToken)
+      showNotice(`«${INFO_TITLES[key]}» сохранено`)
+    } catch (error) {
+      showNotice(`«${INFO_TITLES[key]}» НЕ сохранено: ${error instanceof Error ? error.message : 'ошибка сервера'}`)
     }
   }
 
@@ -1123,6 +1226,22 @@ export default function App() {
     }
   }
 
+  async function downloadXlsx() {
+    try {
+      if (!cloudToken || !isAdmin) throw new Error('Для выгрузки войди в панель администратора.')
+      const blob = await downloadCatalogXlsx(cloudToken)
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `catalog-${new Date().toISOString().slice(0, 10)}.xlsx`
+      anchor.click()
+      URL.revokeObjectURL(url)
+      showNotice('Excel-файл со всеми карточками подготовлен')
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Не удалось выгрузить Excel')
+    }
+  }
+
   async function importBackup() {
     if (!backupFile) return
     if (!window.confirm('Заменить каталог и фотографии на данные из резервной копии?')) return
@@ -1179,22 +1298,39 @@ export default function App() {
   return <div className="app-shell">{!loaderGone && <div className="loading-screen loading-fade" aria-hidden="true">Загрузка</div>}
     {catalogLoadError && <div className="form-error" role="alert" style={{ margin: '12px auto', maxWidth: 1100, padding: 14 }}>Каталог не загружен с сервера: {catalogLoadError}. Проверь, что локальный сервер запущен.</div>}
     <header className={`topbar ${headerHidden ? 'topbar-hidden' : ''}`} onClick={event => { const target = event.target as HTMLElement; if (detail && target.closest('.brand')) return; if (!target.closest('button, a:not(.brand)')) window.scrollTo({ top: 0, behavior: 'smooth' }) }}>
-      <a className="brand brand-text" href="#top" onClick={event => { event.preventDefault(); if (detail) closeDetail(); else if (aboutPage) closeAbout() }}><b>{content.brand}</b></a>
+      <button type="button" className={`login-button icon-only nav-toggle${navOpen ? ' is-open' : ''}`} aria-label={navOpen ? 'Закрыть меню' : 'Меню'} aria-expanded={navOpen} onClick={() => setNavOpen(open => !open)}><span className="nav-toggle-lines" aria-hidden="true"><span/><span/><span/></span></button>
+      <a className="brand brand-text" href="#top" onClick={event => { event.preventDefault(); if (detail) closeDetail(); else if (aboutPage) closeAbout(); else if (infoPage) closeInfo() }}><b>{content.brand}</b></a>
+      <nav className={`site-nav${navOpen ? ' open' : ''}`} aria-label="Разделы">
+        <button type="button" className="nav-link" style={{ '--nav-i': 0 } as React.CSSProperties} aria-current={!detail && !aboutPage && !infoPage ? 'page' : undefined} onClick={() => { setNavOpen(false); if (infoPage || aboutPage || detail) goCatalog(); else window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Каталог</button>
+        {(about.enabled || isAdmin) && <button type="button" className="nav-link nav-about" style={{ '--nav-i': 1 } as React.CSSProperties} aria-current={aboutPage ? 'page' : undefined} onClick={() => { setNavOpen(false); openAbout() }}>{about.title.trim() || 'О нас'}</button>}
+        <button type="button" className="nav-link" style={{ '--nav-i': 2 } as React.CSSProperties} aria-current={infoPage === 'offer' ? 'page' : undefined} onClick={() => { setNavOpen(false); openInfo('offer') }}>{INFO_TITLES.offer === 'Публичная оферта' ? 'Оферта' : INFO_TITLES.offer}</button>
+        <button type="button" className="nav-link" style={{ '--nav-i': 3 } as React.CSSProperties} aria-current={infoPage === 'print' ? 'page' : undefined} onClick={() => { setNavOpen(false); openInfo('print') }}>{INFO_TITLES.print}</button>
+        {isAdmin && <>
+          <button type="button" className="nav-link nav-admin" style={{ '--nav-i': 4 } as React.CSSProperties} onClick={() => { setNavOpen(false); openAppearance() }}>Внешний вид и шрифты</button>
+          <button type="button" className="nav-link nav-admin" style={{ '--nav-i': 5 } as React.CSSProperties} onClick={() => { setNavOpen(false); openContentEditor() }}>Тексты и контакты</button>
+          <button type="button" className="nav-link nav-admin" style={{ '--nav-i': 6 } as React.CSSProperties} onClick={() => { setNavOpen(false); openAboutEditor() }}>Изменить «О нас»</button>
+          <button type="button" className="nav-link nav-admin" style={{ '--nav-i': 7 } as React.CSSProperties} onClick={() => { setNavOpen(false); openInfoEditor('offer') }}>Изменить оферту</button>
+          <button type="button" className="nav-link nav-admin" style={{ '--nav-i': 8 } as React.CSSProperties} onClick={() => { setNavOpen(false); openInfoEditor('print') }}>Изменить заказную печать</button>
+          <button type="button" className="nav-link nav-admin" style={{ '--nav-i': 9 } as React.CSSProperties} onClick={() => { setNavOpen(false); setSettingsOpen(true) }}>Настройки каталога</button>
+        </>}
+      </nav>
       <div className="header-actions">
+        
         {(about.enabled || isAdmin) && <button type="button" className="contact-button about-link" aria-current={aboutPage ? 'page' : undefined} onClick={() => { if (aboutPage) closeAbout(); else openAbout() }}><span>{about.title.trim() || 'О нас'}</span></button>}
-        <button className="login-button icon-only theme-toggle" onClick={event => toggleTheme(event.currentTarget)} aria-label={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'} title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}>{theme === 'dark' ? <Sun size={17}/> : <Moon size={17}/>}</button>
         {isAdmin && <button className="login-button" title="Внешний вид" aria-label="Внешний вид" onClick={openAppearance}><Palette size={17}/></button>}
         {isAdmin && <button className="login-button" title="Настройки каталога" onClick={() => setSettingsOpen(true)}><Settings size={17}/></button>}
         
-        {(contacts.length > 0 || isAdmin) && <button type="button" className="contact-button" onClick={() => { if (contacts.length) setContactsOpen(true); else openContentEditor() }} title={content.contactLabel || 'Контакты'}><Phone size={16}/><span>{content.contactLabel || 'Контакты'}</span></button>}
+        <button className="login-button icon-only theme-toggle" onClick={event => toggleTheme(event.currentTarget)} aria-label={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'} title={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}>{theme === 'dark' ? <Sun size={17}/> : <Moon size={17}/>}</button>
       </div>
     </header>
 
     {aboutPage && !detail && <main id="about-page" className={`about-page${aboutEnter.current ? ' about-enter' : ''}`}>
-      <AboutSection about={about} isAdmin={isAdmin} hasContacts={contacts.length > 0} onEdit={openAboutEditor} onContacts={() => setContactsOpen(true)} onCatalog={goCatalogFromAbout}/>
+      <AboutSection about={about} isAdmin={isAdmin} hasContacts={contacts.length > 0} onEdit={openAboutEditor} onContacts={() => setContactsOpen(true)} onCatalog={goCatalog} onPrint={() => openInfo('print')}/>
     </main>}
 
-    <main id="top" hidden={Boolean(detail) || aboutPage}>
+    {infoPage && !detail && !aboutPage && <InfoPage key={infoPage} enter={aboutEnter.current} page={infoPage} brand={content.brand} text={infoTexts[infoPage] ?? defaultInfoText(infoPage)} seller={seller} isAdmin={isAdmin} hasContacts={contacts.length > 0} onEdit={() => openInfoEditor(infoPage)} onContacts={() => setContactsOpen(true)} onCatalog={goCatalog}/>}
+
+    <main id="top" hidden={Boolean(detail) || aboutPage || Boolean(infoPage)}>
       <div className="top-dim" aria-hidden="true"/>
       <section className="catalog-section" id="catalog">
         <div className="section-heading">
@@ -1285,7 +1421,7 @@ export default function App() {
                   <span className="card-more">Подробнее <ChevronRight size={16}/></span>
                 </div>
               </button>
-              {isAdmin && <div className="card-admin"><button onClick={() => startEdit(product)}><Pencil size={14}/> Изменить</button><button onClick={() => toggleHidden(product)}>{product.hidden ? <Eye size={14}/> : <EyeOff size={14}/>} {product.hidden ? 'Показать' : 'Скрыть'}</button><button onClick={() => removeProduct(product)}><Trash2 size={14}/> Удалить</button></div>}
+              {isAdmin && <div className="card-admin"><button onClick={() => startEdit(product)}><Pencil size={14}/> Изменить</button><button onClick={() => duplicateProduct(product)}><Copy size={14}/> Дублировать</button><button onClick={() => toggleHidden(product)}>{product.hidden ? <Eye size={14}/> : <EyeOff size={14}/>} {product.hidden ? 'Показать' : 'Скрыть'}</button><button onClick={() => removeProduct(product)}><Trash2 size={14}/> Удалить</button></div>}
             </article>)}</div> : <div className="empty-state"><Search size={30}/><b>{search.trim() ? `По запросу «${search.trim()}» ничего не найдено` : 'Ничего не найдено'}</b><span>Проверь написание, попробуй артикул, материал или часть названия, либо ослабь фильтры.</span><div className="empty-actions">{search.trim() && <button type="button" className="secondary-button" onClick={() => { setSearch(''); searchRef.current?.focus() }}><X size={15}/> Очистить поиск</button>}{(filtersCount > 0 || selectedCategory !== 'Все' || showFavoritesOnly) && <button type="button" className="secondary-button" onClick={() => { resetFilters(); setShowFavoritesOnly(false); pickCategory('Все') }}>Сбросить фильтры</button>}</div></div>}
             {visible.length > shownLimit && <div className="load-more" ref={setMoreEl} aria-hidden="true"/>}
           </div>
@@ -1298,7 +1434,7 @@ export default function App() {
     </main>
     {detail && <ProductPage product={detail} products={shopProducts} imageUrls={imageUrls} specLabels={Object.fromEntries(profile.fields.map(field => [field.key, field.label]))} favorites={favorites} isAdmin={isAdmin} hasContacts={contacts.length > 0} contactLabel={content.contactLabel} siteName={content.brand} onBack={closeDetail} onOpen={openDetail} onToggleFavorite={toggleFavorite} onContacts={() => setContactsOpen(true)} onCopyLink={product => void copyProductLink(product)} onCopySku={sku => void copySku(sku)} onEdit={startEdit} onToggleHidden={toggleHidden}/>}
 
-    <footer><b>{content.brand}</b><span>{content.footerText}</span><span>© {new Date().getFullYear()}</span><button type="button" className="admin-link wall-toggle" aria-pressed={wallPaused} onClick={() => { const next = !wallPaused; setWallPaused(next); document.documentElement.classList.toggle('wall-paused', next) }}>{wallPaused ? 'Запустить фон' : 'Остановить фон'}</button>{isAdmin && <button className="admin-link" onClick={openEditAccess} aria-label={isAdmin ? 'Выключить редактирование' : 'Включить редактирование'} title={isAdmin ? 'Завершить редактирование' : 'Режим редактирования'}>{isAdmin ? <Lock size={14}/> : <LockKeyhole size={14}/>}<span>Выйти из админки</span></button>}</footer>
+    <footer><b>{content.brand}</b><span className="footer-text">{content.footerText}</span><span>© {new Date().getFullYear()}</span><button type="button" className="admin-link" onClick={() => openInfo('offer')}>{INFO_TITLES.offer}</button><button type="button" className="admin-link" onClick={() => openInfo('print')}>{INFO_TITLES.print}</button><button type="button" className="admin-link wall-toggle" aria-pressed={wallPaused} onClick={() => { const next = !wallPaused; setWallPaused(next); document.documentElement.classList.toggle('wall-paused', next) }}>{wallPaused ? 'Запустить фон' : 'Остановить фон'}</button>{isAdmin && <button className="admin-link" onClick={openEditAccess} aria-label={isAdmin ? 'Выключить редактирование' : 'Включить редактирование'} title={isAdmin ? 'Завершить редактирование' : 'Режим редактирования'}>{isAdmin ? <Lock size={14}/> : <LockKeyhole size={14}/>}<span>Выйти из админки</span></button>}</footer>
 
     {accessOpen && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setAccessOpen(false) }}><form className="modal-card login-form" role="dialog" aria-modal="true" aria-label="Вход администратора" onSubmit={unlockEditing}>
       <div className="modal-heading"><div><div className="eyebrow">СЛУЖЕБНЫЙ РЕЖИМ</div><h2>Вход администратора</h2></div><button type="button" className="icon-button" onClick={() => setAccessOpen(false)} aria-label="Закрыть"><X/></button></div>
@@ -1309,7 +1445,7 @@ export default function App() {
     </form></div>}
 
     {productDialog && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setProductDialog(false) }}><form className="modal-card product-form" role="dialog" aria-modal="true" aria-label="Карточка товара" onSubmit={submitProduct}>
-      <div className="modal-heading"><div><div className="eyebrow">КАРТОЧКА КАТАЛОГА</div><h2>{editing ? 'Редактировать карточку' : 'Новая карточка'}</h2></div><button type="button" className="icon-button" onClick={() => setProductDialog(false)} aria-label="Закрыть"><X/></button></div>
+      <div className="modal-heading"><div><div className="eyebrow">КАРТОЧКА КАТАЛОГА</div><h2>{editing ? 'Редактировать карточку' : duplicateSource ? 'Копия карточки' : 'Новая карточка'}</h2></div><button type="button" className="icon-button" onClick={() => setProductDialog(false)} aria-label="Закрыть"><X/></button></div>
       <label>Название<input name="f4" autoComplete="off" required value={form.name} onChange={event => setForm({ ...form, name: event.target.value })}/></label>
       <div className="form-grid"><label>Артикул / SKU<input name="sku" autoComplete="off" spellCheck={false} value={form.sku} onChange={event => setForm({ ...form, sku: event.target.value })} placeholder="Необязательно"/></label><label>Категория<input name="f5" autoComplete="off" list="catalog-category-options" value={form.category} onChange={event => setForm({ ...form, category: event.target.value })}/><datalist id="catalog-category-options">{categories.map(category => <option key={category} value={category}/>)}</datalist></label></div>
       <div className="form-grid"><label>Цена<input name="f6" autoComplete="off" value={form.price} onChange={event => setForm({ ...form, price: event.target.value })} placeholder="Например, 1 500 ₽"/></label><label>Единица измерения<input name="f7" autoComplete="off" value={form.unit} onChange={event => setForm({ ...form, unit: event.target.value })} placeholder="шт., усл., м²..."/></label></div>
@@ -1319,14 +1455,14 @@ export default function App() {
       {profile.fields.length > 0 && <div className="dynamic-fields"><div className="sidebar-title"><span>ДОПОЛНИТЕЛЬНЫЕ ХАРАКТЕРИСТИКИ</span><SlidersHorizontal size={15}/></div><div className="form-grid">{profile.fields.map(field => <label key={field.key}>{field.label}<input name="f13" autoComplete="off" value={form.specs[field.key] || ''} onChange={event => setForm({ ...form, specs: { ...form.specs, [field.key]: event.target.value } })}/></label>)}</div></div>}
       <label>Теги<input name="f14" autoComplete="off" value={form.tags} onChange={event => setForm({ ...form, tags: event.target.value })} placeholder="Например: новинка, популярное, акция"/></label>
       <label>Варианты исполнения<input name="f15" autoComplete="off" value={form.variants} onChange={event => setForm({ ...form, variants: event.target.value })} placeholder="Цвета, размеры, комплектации через запятую"/></label>
-      <label className="upload-field"><span><ImageIcon size={17}/> Главное фото</span><small>{imageFile?.name || (editing?.imageUrl || editing?.imageId ? 'Фото уже загружено' : 'JPG, PNG, WebP')}</small><input name="f16" type="file" accept="image/*" onChange={event => setImageFile(event.target.files?.[0] || null)}/></label><label className="upload-field"><span><ImageIcon size={17}/> Вариации / галерея</span><small>{galleryFiles.length ? `Выбрано фотографий: ${galleryFiles.length}` : `Уже добавлено: ${editing?.gallery?.length || 0}. Можно выбрать несколько файлов`}</small><input name="f17" type="file" accept="image/*" multiple onChange={event => setGalleryFiles(Array.from(event.target.files || []))}/></label>
-      {editing && (editGallery.length > 0 || (!mainRemoved && Boolean(editing.imageUrl || imageUrls[editing.id]))) && <div className="photo-edit"><div className="sidebar-title"><span>ТЕКУЩИЕ ФОТО</span></div><div className="photo-edit-list">{!mainRemoved && (editing.imageUrl || imageUrls[editing.id]) && <div className="photo-edit-item"><img src={editing.imageUrl || imageUrls[editing.id]} alt=""/><small>Главное</small><button type="button" aria-label="Удалить главное фото" onClick={() => setMainRemoved(true)}><X size={14}/></button></div>}{editGallery.map(item => item.imageUrl ? <div className="photo-edit-item" key={item.id}><img src={item.imageUrl} alt=""/><small>{item.label || 'Вариант'}</small><button type="button" aria-label="Удалить фото" onClick={() => setEditGallery(previous => previous.filter(photo => photo.id !== item.id))}><X size={14}/></button></div> : null)}</div></div>}
+      <label className="upload-field"><span><ImageIcon size={17}/> Главное фото</span><small>{imageFile?.name || ((editing || duplicateSource)?.imageUrl || (editing || duplicateSource)?.imageId ? 'Фото уже загружено' : 'JPG, PNG, WebP')}</small><input name="f16" type="file" accept="image/*" onChange={event => setImageFile(event.target.files?.[0] || null)}/></label><label className="upload-field"><span><ImageIcon size={17}/> Вариации / галерея</span><small>{galleryFiles.length ? `Выбрано фотографий: ${galleryFiles.length}` : `Уже добавлено: ${(editing || duplicateSource)?.gallery?.length || 0}. Можно выбрать несколько файлов`}</small><input name="f17" type="file" accept="image/*" multiple onChange={event => setGalleryFiles(Array.from(event.target.files || []))}/></label>
+      {(editing || duplicateSource) && (editGallery.length > 0 || (!mainRemoved && Boolean((editing || duplicateSource)!.imageUrl || imageUrls[(editing || duplicateSource)!.id]))) && <div className="photo-edit"><div className="sidebar-title"><span>ТЕКУЩИЕ ФОТО</span></div><div className="photo-edit-list">{!mainRemoved && ((editing || duplicateSource)!.imageUrl || imageUrls[(editing || duplicateSource)!.id]) && <div className="photo-edit-item"><img src={(editing || duplicateSource)!.imageUrl || imageUrls[(editing || duplicateSource)!.id]} alt=""/><small>Главное</small><button type="button" aria-label="Удалить главное фото" onClick={() => setMainRemoved(true)}><X size={14}/></button></div>}{editGallery.map(item => item.imageUrl ? <div className="photo-edit-item" key={item.id}><img src={item.imageUrl} alt=""/><small>{item.label || 'Вариант'}</small><button type="button" aria-label="Удалить фото" onClick={() => setEditGallery(previous => previous.filter(photo => photo.id !== item.id))}><X size={14}/></button></div> : null)}</div></div>}
       <div className="form-footer"><button type="button" className="secondary-button" onClick={() => setProductDialog(false)}>Отмена</button><button type="submit" className="primary-button"><Save size={16}/> Сохранить</button></div>
     </form></div>}
 
     {contentDialog && <div className="modal-backdrop"><form className="modal-card product-form" onSubmit={saveContent}>
       <div className="modal-heading"><div><div className="eyebrow">НАСТРОЙКА ВИТРИНЫ</div><h2>Редактирование текстов</h2></div><button type="button" className="icon-button" onClick={() => setContentDialog(false)} aria-label="Закрыть"><X/></button></div>
-      {(Object.keys(contentDraft) as (keyof SiteContent)[]).filter((key): key is Exclude<keyof SiteContent, 'contactsJson' | 'appearanceJson' | 'aboutJson' | 'pageSize'> => key !== 'contactsJson' && key !== 'contactUrl' && key !== 'appearanceJson' && key !== 'aboutJson' && key !== 'pageSize').map(key => <label key={key}>{({ brand: 'Название сайта', subtitle: 'Подзаголовок', catalogTitle: 'Заголовок каталога', footerText: 'Текст в подвале', contactLabel: 'Текст кнопки контактов', contactUrl: 'Ссылка контактов (Telegram, WhatsApp, телефон или сайт)' })[key]}<input name="f18" autoComplete="off" value={contentDraft[key]} onChange={event => setContentDraft({ ...contentDraft, [key]: event.target.value })}/></label>)}
+      {(Object.keys(contentDraft) as (keyof SiteContent)[]).filter((key): key is Exclude<keyof SiteContent, 'contactsJson' | 'appearanceJson' | 'aboutJson' | 'pagesJson' | 'pageSize'> => key !== 'contactsJson' && key !== 'contactUrl' && key !== 'appearanceJson' && key !== 'aboutJson' && key !== 'pagesJson' && key !== 'pageSize').map(key => <label key={key}>{({ brand: 'Название сайта', subtitle: 'Подзаголовок', catalogTitle: 'Заголовок каталога', footerText: 'Текст в подвале', contactLabel: 'Текст кнопки контактов', contactUrl: 'Ссылка контактов (Telegram, WhatsApp, телефон или сайт)' })[key]}{key === 'footerText' ? <textarea name="f18" autoComplete="off" rows={4} value={contentDraft[key]} onChange={event => setContentDraft({ ...contentDraft, [key]: event.target.value })}/> : <input name="f18" autoComplete="off" value={contentDraft[key]} onChange={event => setContentDraft({ ...contentDraft, [key]: event.target.value })}/>}</label>)}
       <label>Сколько карточек показывать сразу (4–200, пусто = 24)<input name="f19" autoComplete="off" type="number" min={4} max={200} inputMode="numeric" value={contentDraft.pageSize} onChange={event => setContentDraft({ ...contentDraft, pageSize: event.target.value.replace(/\D/g, '').slice(0, 3) })} placeholder="24"/></label>
       <div className="contacts-editor"><div className="sidebar-title"><span>КОНТАКТЫ В ШАПКЕ</span><Phone size={15}/></div>{contactsDraft.map(item => <div className="contact-edit-row" key={item.id}><select name="f20" autoComplete="off" aria-label="Тип контакта" value={item.type} onChange={event => setContactsDraft(previous => previous.map(row => row.id === item.id ? { ...row, type: event.target.value as ContactType } : row))}>{Object.entries(CONTACT_TYPES).map(([key, info]) => <option key={key} value={key}>{info.name}</option>)}</select><input name="f21" autoComplete="off" aria-label="Подпись" value={item.label} placeholder="Подпись (необязательно)" onChange={event => setContactsDraft(previous => previous.map(row => row.id === item.id ? { ...row, label: event.target.value } : row))}/><input name="f22" autoComplete="off" aria-label="Значение" value={item.value} placeholder={CONTACT_TYPES[item.type].placeholder} onChange={event => setContactsDraft(previous => previous.map(row => row.id === item.id ? { ...row, value: event.target.value } : row))}/>{item.type === 'address' && <input name="f23" autoComplete="off" aria-label="Ссылка на Яндекс.Карты" inputMode="url" value={item.url || ''} placeholder="Ссылка на Яндекс.Карты (покажется под названием)" onChange={event => setContactsDraft(previous => previous.map(row => row.id === item.id ? { ...row, url: event.target.value } : row))}/>}<span className="contact-move"><button type="button" className="icon-button small-icon" aria-label="Поднять контакт выше" onClick={() => moveContact(item.id, -1)}><ChevronUp size={14}/></button><button type="button" className="icon-button small-icon" aria-label="Опустить контакт ниже" onClick={() => moveContact(item.id, 1)}><ChevronDown size={14}/></button></span><button type="button" className="icon-button small-icon" aria-label="Удалить контакт" onClick={() => setContactsDraft(previous => previous.filter(row => row.id !== item.id))}><Trash2 size={14}/></button></div>)}<button type="button" className="secondary-button" onClick={() => setContactsDraft(previous => [...previous, { id: makeId(), type: 'telegram', label: '', value: '' }])}><Plus size={15}/> Добавить контакт</button></div>
       <div className="form-footer"><button type="button" className="secondary-button" onClick={() => setContentDialog(false)}>Отмена</button><button type="submit" className="primary-button">Сохранить</button></div>
@@ -1366,7 +1502,7 @@ export default function App() {
         <div className="form-footer"><button type="button" className="primary-button" onClick={() => void runGoogleSheetsImport()}><RefreshCw size={15}/> Скачать / обновить</button></div>
         <label className="auto-sync"><span><input name="f40" type="checkbox" checked={Boolean(sheetsConfig.autoSync)} onChange={event => setSheetsConfig({ ...sheetsConfig, autoSync: event.target.checked, spreadsheetUrl: spreadsheetUrl.trim(), gid: spreadsheetGid.trim() || '0' })}/> Обновлять автоматически каждые 10 минут</span><small>Работает, пока админка открыта в браузере (вкладка не закрыта и вход выполнен).</small></label>{syncStatus && <p className="sync-status">{syncStatus}</p>}
       </div>
-      <div className="category-editor"><div className="sidebar-title">РЕЗЕРВНАЯ КОПИЯ</div><p className="settings-help">Переноси каталог вместе с фотографиями на другой планшет.</p><div className="form-footer"><button type="button" className="secondary-button" onClick={downloadBackup}>Скачать копию</button><label className="upload-field"><span>Выбрать копию</span><small>{backupFile?.name || 'Файл .json'}</small><input name="f41" type="file" accept="application/json,.json" onChange={event => setBackupFile(event.target.files?.[0] || null)}/></label><button type="button" className="secondary-button" disabled={!backupFile} onClick={importBackup}>Восстановить</button></div></div>
+      <div className="category-editor"><div className="sidebar-title">РЕЗЕРВНАЯ КОПИЯ</div><p className="settings-help">Переноси каталог вместе с фотографиями на другой планшет.</p><div className="form-footer"><button type="button" className="secondary-button" onClick={downloadBackup}>Скачать копию</button><button type="button" className="secondary-button" onClick={downloadXlsx}>Скачать Excel</button><label className="upload-field"><span>Выбрать копию</span><small>{backupFile?.name || 'Файл .json'}</small><input name="f41" type="file" accept="application/json,.json" onChange={event => setBackupFile(event.target.files?.[0] || null)}/></label><button type="button" className="secondary-button" disabled={!backupFile} onClick={importBackup}>Восстановить</button></div></div>
       <div className="form-footer"><button type="button" className="secondary-button" onClick={() => setSettingsOpen(false)}>Закрыть настройки</button></div>
     </section></div>}
 
@@ -1383,18 +1519,45 @@ export default function App() {
         {aboutDraft.images.length > 0 && <div className="photo-edit-list">{aboutDraft.images.map((image, index) => <div className="photo-edit-item" key={image.id}><img src={image.url} alt=""/><small>Фото {index + 1}</small><button type="button" aria-label="Удалить фото" onClick={() => setAboutDraft(previous => ({ ...previous, images: previous.images.filter(item => item.id !== image.id) }))}><X size={14}/></button></div>)}</div>}
         <label className="upload-field"><span><ImageIcon size={17}/> {aboutUploading ? 'Загрузка…' : 'Добавить фото'}</span><small>Можно выбрать несколько файлов. JPG, PNG, WebP</small><input name="f47" type="file" accept="image/*" multiple disabled={aboutUploading} onChange={event => { void addAboutImages(event.target.files); event.target.value = '' }}/></label>
       </div>
+      <div className="settings-section"><div className="sidebar-title"><span>ССЫЛКИ ПОД ТЕКСТОМ И ГАЛЕРЕЕЙ</span></div>
+        <div className="contacts-editor">{aboutDraft.contacts.map((item, index) => { const patch = (change: Partial<ContactItem>) => setAboutDraft(previous => ({ ...previous, contacts: previous.contacts.map(row => row.id === item.id ? { ...row, ...change } : row) })); const move = (step: -1 | 1) => setAboutDraft(previous => { const to = index + step; if (to < 0 || to >= previous.contacts.length) return previous; const next = [...previous.contacts]; [next[index], next[to]] = [next[to], next[index]]; return { ...previous, contacts: next } }); return <div className="contact-edit-row" key={item.id}><select autoComplete="off" aria-label="Тип ссылки" value={item.type} onChange={event => patch({ type: event.target.value as ContactType })}>{Object.entries(CONTACT_TYPES).map(([key, info]) => <option key={key} value={key}>{info.name}</option>)}</select><input autoComplete="off" aria-label="Текст ссылки" value={item.label} placeholder="Текст (необязательно)" onChange={event => patch({ label: event.target.value })}/><input autoComplete="off" aria-label="Ссылка или значение" value={item.value} placeholder={CONTACT_TYPES[item.type].placeholder} onChange={event => patch({ value: event.target.value })}/><span className="contact-move"><button type="button" className="icon-button small-icon" aria-label="Поднять выше" onClick={() => move(-1)}><ChevronUp size={14}/></button><button type="button" className="icon-button small-icon" aria-label="Опустить ниже" onClick={() => move(1)}><ChevronDown size={14}/></button></span><button type="button" className="icon-button small-icon" aria-label="Удалить" onClick={() => setAboutDraft(previous => ({ ...previous, contacts: previous.contacts.filter(row => row.id !== item.id) }))}><Trash2 size={14}/></button></div> })}<button type="button" className="secondary-button" onClick={() => setAboutDraft(previous => ({ ...previous, contacts: [...previous.contacts, { id: makeId(), type: 'instagram', label: '', value: '' }] }))}>+ Добавить ссылку</button></div>
+        {aboutDraft.links.trim() && <label>Старые ссылки (текстом, можно очистить после переноса в список выше)<textarea name="f55" autoComplete="off" rows={3} value={aboutDraft.links} onChange={event => setAboutDraft({ ...aboutDraft, links: event.target.value })}/></label>}
+      </div>
       <div className="settings-section"><div className="sidebar-title"><span>АДРЕС / ГДЕ КУПИТЬ</span></div>
         <label>Название адреса (показывается под кнопками)<input name="f48" autoComplete="off" value={aboutDraft.addressTitle} onChange={event => setAboutDraft({ ...aboutDraft, addressTitle: event.target.value })} placeholder="Например: Москва, Тверская 1"/></label>
         <label>Ссылка на Яндекс.Карты (необязательно)<input name="f49" autoComplete="off" inputMode="url" value={aboutDraft.addressUrl} onChange={event => setAboutDraft({ ...aboutDraft, addressUrl: event.target.value })} placeholder="https://yandex.ru/maps/-/..."/></label>
         <label>Часы работы (необязательно, перенос строки сохраняется)<textarea name="f50" autoComplete="off" rows={3} value={aboutDraft.hours} onChange={event => setAboutDraft({ ...aboutDraft, hours: event.target.value })} placeholder={'Пн–Пт 10:00–19:00\nСб 11:00–16:00'}/></label>
       </div>
       <div className="settings-section"><div className="sidebar-title"><span>КНОПКИ</span></div>
-        <label className="switch-row"><span className="switch-text"><b>Кнопка контактов</b><small>Откроет окно с контактами из шапки</small></span><input name="f51" type="checkbox" role="switch" className="switch" checked={aboutDraft.contactsButton} onChange={event => setAboutDraft({ ...aboutDraft, contactsButton: event.target.checked })}/></label>
-        {aboutDraft.contactsButton && <label>Подпись кнопки контактов<input name="f52" autoComplete="off" value={aboutDraft.contactsLabel} onChange={event => setAboutDraft({ ...aboutDraft, contactsLabel: event.target.value })}/></label>}
         <label className="switch-row"><span className="switch-text"><b>Кнопка «К каталогу»</b><small>Прокрутит страницу к каталогу</small></span><input name="f53" type="checkbox" role="switch" className="switch" checked={aboutDraft.catalogButton} onChange={event => setAboutDraft({ ...aboutDraft, catalogButton: event.target.checked })}/></label>
         {aboutDraft.catalogButton && <label>Подпись кнопки каталога<input name="f54" autoComplete="off" value={aboutDraft.catalogLabel} onChange={event => setAboutDraft({ ...aboutDraft, catalogLabel: event.target.value })}/></label>}
       </div>
       <div className="form-footer"><button type="button" className="secondary-button" onClick={() => setAboutOpen(false)}>Отмена</button><button type="submit" className="primary-button" disabled={aboutUploading}><Save size={16}/> Сохранить</button></div>
+    </form></div>}
+
+    {infoEdit !== null && <div className="modal-backdrop"><form className="modal-card product-form about-editor" role="dialog" aria-modal="true" aria-label={`Редактирование: ${INFO_TITLES[infoEdit]}`} onSubmit={saveInfoText}>
+      <div className="modal-heading"><div><div className="eyebrow">СТРАНИЦА</div><h2>{INFO_TITLES[infoEdit]}</h2></div><button type="button" className="icon-button" onClick={() => setInfoEdit(null)} aria-label="Закрыть"><X/></button></div>
+      <label>Текст<textarea name="info-text" autoComplete="off" rows={16} value={infoDraft} onChange={event => setInfoDraft(event.target.value)}/></label>
+      <p className="settings-help">Оформление: <b>**жирный**</b>, *курсив*, «# Заголовок», «## Подзаголовок», «- пункт списка», [текст](https://ссылка). Пустая строка делает новый абзац. Пустой текст вернёт вариант по умолчанию.</p>
+      {infoEdit === 'offer' && <div className="settings-section"><div className="sidebar-title"><span>РЕКВИЗИТЫ ПРОДАВЦА</span></div>
+        <label>Заголовок блока<input name="seller-title" autoComplete="off" value={sellerDraft.title} onChange={event => setSellerDraft({ ...sellerDraft, title: event.target.value })} placeholder="Реквизиты продавца"/></label>
+        <label>Тип продавца<select autoComplete="off" value={sellerDraft.kind} onChange={event => setSellerDraft({ ...sellerDraft, kind: event.target.value as Seller['kind'] })}>{(Object.keys(SELLER_KIND_LABELS) as Seller['kind'][]).map(kind => <option key={kind} value={kind}>{SELLER_KIND_LABELS[kind]}</option>)}</select></label>
+        <label>{sellerDraft.kind === 'ooo' ? 'Наименование' : 'ФИО'}<input name="seller-name" autoComplete="off" value={sellerDraft.name} onChange={event => setSellerDraft({ ...sellerDraft, name: event.target.value })}/></label>
+        <label>ИНН<input name="seller-inn" autoComplete="off" inputMode="numeric" value={sellerDraft.inn} onChange={event => setSellerDraft({ ...sellerDraft, inn: event.target.value })}/></label>
+        {sellerDraft.kind !== 'self' && <label>{sellerDraft.kind === 'ooo' ? 'ОГРН' : 'ОГРНИП'}<input name="seller-ogrn" autoComplete="off" inputMode="numeric" value={sellerDraft.ogrn} onChange={event => setSellerDraft({ ...sellerDraft, ogrn: event.target.value })}/></label>}
+        <label>Адрес<input name="seller-address" autoComplete="off" value={sellerDraft.address} onChange={event => setSellerDraft({ ...sellerDraft, address: event.target.value })}/></label>
+        <label>Телефон<input name="seller-phone" autoComplete="off" inputMode="tel" value={sellerDraft.phone} onChange={event => setSellerDraft({ ...sellerDraft, phone: event.target.value })}/></label>
+        <label>Email<input name="seller-email" autoComplete="off" inputMode="email" value={sellerDraft.email} onChange={event => setSellerDraft({ ...sellerDraft, email: event.target.value })}/></label>
+        <label>Оплата (пусто = только в тексте оферты)<textarea name="seller-payment" autoComplete="off" rows={2} value={sellerDraft.payment} onChange={event => setSellerDraft({ ...sellerDraft, payment: event.target.value })}/></label>
+        <label>Доставка<textarea name="seller-delivery" autoComplete="off" rows={2} value={sellerDraft.delivery} onChange={event => setSellerDraft({ ...sellerDraft, delivery: event.target.value })}/></label>
+        <label>Возврат<textarea name="seller-refund" autoComplete="off" rows={2} value={sellerDraft.refund} onChange={event => setSellerDraft({ ...sellerDraft, refund: event.target.value })}/></label>
+        <label>Порядок предъявления претензий<textarea name="seller-claims" autoComplete="off" rows={2} value={sellerDraft.claims} onChange={event => setSellerDraft({ ...sellerDraft, claims: event.target.value })}/></label>
+        <label className="switch-row"><span className="switch-text"><b>Товары подлежат обязательному подтверждению соответствия</b><small>Например, сертификат или декларация соответствия</small></span><input name="seller-conformity-required" type="checkbox" role="switch" className="switch" checked={sellerDraft.conformityRequired} onChange={event => setSellerDraft({ ...sellerDraft, conformityRequired: event.target.checked })}/></label>
+        {sellerDraft.conformityRequired && <label>Сведения о подтверждении соответствия<textarea name="seller-conformity" autoComplete="off" rows={2} value={sellerDraft.conformity} onChange={event => setSellerDraft({ ...sellerDraft, conformity: event.target.value })}/></label>}
+        <label>Дата редакции оферты<input name="seller-offer-date" autoComplete="off" inputMode="numeric" value={sellerDraft.offerDate} onChange={event => setSellerDraft({ ...sellerDraft, offerDate: event.target.value })} placeholder="12.12.2026"/></label>
+        <p className="settings-help">Незаполненные поля не показываются на странице. Пустые реквизиты скрывают весь блок.</p>
+      </div>}
+      <div className="form-footer"><button type="button" className="secondary-button" onClick={() => setInfoDraft(defaultInfoText(infoEdit))}>Сбросить к исходному</button><button type="button" className="secondary-button" onClick={() => setInfoEdit(null)}>Отмена</button><button type="submit" className="primary-button"><Save size={16}/> Сохранить</button></div>
     </form></div>}
 
     {contactsOpen && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setContactsOpen(false) }}><div className="modal-card contacts-modal" role="dialog" aria-modal="true" aria-label="Контакты">

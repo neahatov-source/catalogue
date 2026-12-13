@@ -24,5 +24,5 @@
 .tg-toast{position:fixed;left:50%;bottom:78px;transform:translateX(-50%);background:var(--accent);color:var(--on-accent,#fff);padding:10px 16px;border-radius:var(--r,6px);font-size:13px;z-index:20;max-width:90vw}
 .tg-center{min-height:60vh;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;color:var(--text)}
 .tg-danger{color:#e5484d!important}
-.tg-look .appearance-panel{position:static;width:auto;height:auto;max-height:none;padding:0 0 80px;box-shadow:none;background:transparent}
+.tg-look .appearance-panel{position:static;width:auto;height:auto;max-height:none;overflow:visible;overscroll-behavior:auto;animation:none;padding:0 0 80px;box-shadow:none;background:transparent}
 .tg-look .appearance-panel .form-footer{position:fixed;left:0;right:0;bottom:0;margin:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--surface-2)}

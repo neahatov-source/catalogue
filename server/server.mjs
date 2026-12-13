@@ -4,12 +4,22 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { startTelegramBot } from './telegram.mjs'
+import { buildXlsx, productRows, PRODUCT_WIDTHS } from './xlsx.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
+
+// Optional .env support (Node 20+ built-in). Real values stay out of the archive.
+for (const envFile of [path.join(root, '.env'), path.join(here, '.env')]) {
+  try { process.loadEnvFile(envFile) } catch { /* no .env or already loaded */ }
+}
+
 const distDir = path.join(root, 'dist')
-const dataDir = path.join(here, 'data')
-const uploadDir = path.join(here, 'uploads')
+// On Timeweb Cloud a persistent volume can be mounted for live data; point
+// OSTROVOK_DATA_DIR at it so redeploys never touch catalog/sessions/uploads.
+const storageRoot = String(process.env.OSTROVOK_DATA_DIR || '').trim()
+const dataDir = storageRoot ? path.resolve(storageRoot, 'data') : path.join(here, 'data')
+const uploadDir = storageRoot ? path.resolve(storageRoot, 'uploads') : path.join(here, 'uploads')
 const stateFile = path.join(dataDir, 'catalog.json')
 const sessionsFile = path.join(dataDir, 'sessions.json')
 const configFile = path.join(here, 'config.json')
@@ -45,7 +55,18 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(x, y)
 }
 
-const config = JSON.parse(await fs.readFile(configFile, 'utf8'))
+// config.json is optional: on a fresh Timeweb Cloud deploy everything can come
+// from environment variables. A missing file must never crash the app.
+let config = {}
+try {
+  config = JSON.parse(await fs.readFile(configFile, 'utf8'))
+} catch (error) {
+  if (error?.code !== 'ENOENT') {
+    console.error('[config] Не удалось прочитать server/config.json:', error.message)
+    process.exit(1)
+  }
+  console.log('[config] server/config.json не найден — настройки берутся из переменных окружения.')
+}
 if (!config.adminPasswordHash && config.adminPassword) {
   // One-time migration: plaintext password is replaced by a scrypt hash.
   config.adminPasswordHash = hashPassword(config.adminPassword)
@@ -56,9 +77,14 @@ if (!config.adminPasswordHash && config.adminPassword) {
 const adminEmail = String(process.env.OSTROVOK_ADMIN_EMAIL || config.adminEmail || '').trim().toLowerCase()
 const passwordHash = process.env.OSTROVOK_ADMIN_PASSWORD ? hashPassword(process.env.OSTROVOK_ADMIN_PASSWORD) : config.adminPasswordHash
 if (!adminEmail || !passwordHash) {
-  console.error('Не заданы adminEmail и пароль. Скопируй server/config.example.json в server/config.json или задай OSTROVOK_ADMIN_EMAIL / OSTROVOK_ADMIN_PASSWORD.')
+  console.error('Не заданы adminEmail и пароль. Задай OSTROVOK_ADMIN_EMAIL / OSTROVOK_ADMIN_PASSWORD в переменных окружения или создай server/config.json из server/config.example.json.')
   process.exit(1)
 }
+// Public site origin for canonical URLs, Open Graph, sitemap and robots.
+config.siteUrl = String(process.env.OSTROVOK_SITE_URL || config.siteUrl || '').trim()
+// host/trustProxy can be overridden without editing files.
+config.host = String(process.env.OSTROVOK_HOST || config.host || '0.0.0.0').trim()
+if (String(process.env.OSTROVOK_TRUST_PROXY || '').trim()) config.trustProxy = /^(1|true|yes)$/i.test(String(process.env.OSTROVOK_TRUST_PROXY).trim())
 
 await fs.mkdir(dataDir, { recursive: true })
 await fs.mkdir(uploadDir, { recursive: true })
@@ -166,6 +192,7 @@ function validateCatalog(body) {
   if (body.content !== undefined && !isObject(body.content)) throw new HttpError(400, 'Поле content должно быть объектом')
   if (isObject(body.content) && body.content.appearanceJson !== undefined && (typeof body.content.appearanceJson !== 'string' || body.content.appearanceJson.length > 20000)) throw new HttpError(400, 'Поле appearanceJson должно быть строкой до 20 КБ')
   if (isObject(body.content) && body.content.aboutJson !== undefined && (typeof body.content.aboutJson !== 'string' || body.content.aboutJson.length > 200000)) throw new HttpError(400, 'Поле aboutJson должно быть строкой до 200 КБ')
+  if (isObject(body.content) && body.content.pagesJson !== undefined && (typeof body.content.pagesJson !== 'string' || body.content.pagesJson.length > 200000)) throw new HttpError(400, 'Поле pagesJson должно быть строкой до 200 КБ')
   for (const product of body.products) {
     if (!isObject(product) || typeof product.id !== 'string' || !product.id || typeof product.name !== 'string') throw new HttpError(400, 'Каждый товар должен иметь строковые id и name')
   }
@@ -291,10 +318,10 @@ async function serveProductHtml(res, req, rawCode) {
 async function serveSitemap(res, req) {
   const origin = siteOrigin(req)
   const { products } = await readCatalogProducts()
-  const items = [`${origin}/`, ...products.map(p => `${origin}/product/${encodeURIComponent(p.code || p.id)}`)]
+  const items = [`${origin}/`, `${origin}/print`, `${origin}/offer`, ...products.map(p => `${origin}/product/${encodeURIComponent(p.code || p.id)}`)]
   const lastmod = p => { const t = Date.parse(p?.updatedAt || p?.createdAt || ''); return t ? `<lastmod>${new Date(t).toISOString().slice(0, 10)}</lastmod>` : '' }
   const body = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
-    items.map((loc, i) => `  <url><loc>${escHtml(loc)}</loc>${i > 0 ? lastmod(products[i - 1]) : ''}</url>`).join('\n') + `\n</urlset>\n`
+    items.map((loc, i) => `  <url><loc>${escHtml(loc)}</loc>${i > 2 ? lastmod(products[i - 3]) : ''}</url>`).join('\n') + `\n</urlset>\n`
   return send(res, 200, body, { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'no-cache' })
 }
 function serveRobots(res, req) {
@@ -415,6 +442,15 @@ async function handleApi(req, res, url) {
     return send(res, 200, { url: '/uploads/' + name }, CORS)
   }
 
+  // Выгрузка всех карточек (сайт + Telegram, включая скрытые) в Excel. Только для администратора.
+  if (req.method === 'GET' && pathname === '/api/export.xlsx') {
+    requireAdmin(req)
+    const state = JSON.parse(await fs.readFile(stateFile, 'utf8'))
+    const file = buildXlsx(productRows(Array.isArray(state.products) ? state.products : [], siteOrigin(req)), PRODUCT_WIDTHS)
+    res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="catalog-${new Date().toISOString().slice(0, 10)}.xlsx"`, 'Cache-Control': 'no-store', ...SECURITY, ...CORS })
+    return res.end(file)
+  }
+
   throw new HttpError(404, 'API endpoint not found')
 }
 
@@ -451,4 +487,4 @@ if (telegramToken && !String(telegramUsers || '').trim()) console.warn('[telegra
 else if (telegramToken) startTelegramBot({ token: telegramToken, allowedUser: telegramUsers, webAppUrl: String(process.env.OSTROVOK_TELEGRAM_WEBAPP_URL || config.telegramWebAppUrl || '').trim(), stateFile, uploadDir, enqueue, atomicWrite, detectImage })
 
 const port = Number(process.env.PORT || config.port || 3001)
-server.listen(port, config.host || '0.0.0.0', () => console.log(`Островок: http://localhost:${port}\nДля телефона используй IP этого компьютера в локальной сети.`))
+server.listen(port, config.host || '0.0.0.0', () => console.log(`Островок: сервер слушает ${config.host || '0.0.0.0'}:${port}`))

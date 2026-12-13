@@ -777,6 +777,9 @@ footer b {
   color: var(--muted);
   font-weight: 600;
 }
+footer .footer-text {
+  white-space: pre-line;
+}
 
 /* Modals */
 .modal-backdrop {
@@ -1413,7 +1416,13 @@ footer b {
     flex: 1 1 auto;
   }
   footer > span:nth-child(2) {
-    display: none;
+    display: block;
+    flex: 1 0 100%;
+    order: 10;
+    text-align: center;
+    font-size: clamp(11px, 3.4vw, 14px);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -4482,6 +4491,8 @@ body:has(#appearance-wall) .wall-toggle {
   transition: transform 0.26s var(--ease-out);
   will-change: transform;
   backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: translate3d(0, 0, 0);
 }
 .topbar-hidden {
   transform: translate3d(0, -100%, 0);
@@ -4681,6 +4692,14 @@ body:has(#appearance-wall) .wall-toggle {
   align-items: center;
   text-align: center;
 }
+.about-page .about-actions {
+  margin-bottom: 40px;
+}
+@media (max-width: 640px) {
+  .about-page .about-actions {
+    margin-bottom: 28px;
+  }
+}
 .about-address,
 .about-hours {
   justify-content: center;
@@ -4699,5 +4718,214 @@ body:has(#appearance-wall) .wall-toggle {
   .about-grid.has-images .about-actions {
     margin-top: 24px;
     padding-top: 0;
+  }
+}
+
+/* ---- Шапка: логотип слева, разделы рядом (ПК), бургер-меню (телефон) ---- */
+.topbar .nav-toggle { display: none; }
+.nav-toggle-lines {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 20px;
+  height: 14px;
+}
+.nav-toggle-lines span {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  border-radius: 1px;
+  background-color: var(--text);
+  transition:
+    transform 0.24s var(--ease-out),
+    opacity 0.16s var(--ease-out),
+    top 0.24s var(--ease-out);
+}
+.nav-toggle-lines span:nth-child(1) { top: 0; }
+.nav-toggle-lines span:nth-child(2) { top: 6px; }
+.nav-toggle-lines span:nth-child(3) { top: 12px; }
+.nav-toggle.is-open .nav-toggle-lines span:nth-child(1) {
+  top: 6px;
+  transform: rotate(45deg);
+}
+.nav-toggle.is-open .nav-toggle-lines span:nth-child(2) {
+  opacity: 0;
+  transform: scaleX(0.4);
+}
+.nav-toggle.is-open .nav-toggle-lines span:nth-child(3) {
+  top: 6px;
+  transform: rotate(-45deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-toggle-lines span,
+  .site-nav,
+  .site-nav > .nav-link {
+    transition: none !important;
+  }
+}
+.site-nav { display: flex; align-items: center; gap: 4px; }
+.topbar .nav-link {
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-family: var(--font-nav, var(--font-ui, inherit));
+  font-size: 14px;
+  font-weight: 600;
+}
+@media (hover: hover) {
+  .topbar .nav-link:hover { background: var(--surface-2); }
+}
+.topbar .nav-link[aria-current="page"] { text-decoration: underline; text-underline-offset: 6px; }
+@media (min-width: 641px) {
+  .topbar > .brand {
+    position: static;
+    transform: none;
+    flex: none;
+    max-width: 40%;
+    text-align: left;
+    justify-content: flex-start;
+    order: 1;
+  }
+  .topbar > .site-nav { order: 2; margin-left: 20px; }
+  .topbar > .header-actions { order: 3; margin-left: auto; }
+}
+@media (max-width: 640px) {
+  .topbar .nav-toggle { display: inline-flex; order: 0; }
+  .site-nav {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    padding: 8px var(--gutter) 12px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--text);
+    z-index: 1;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-8px);
+    transition:
+      opacity 0.18s var(--ease-out),
+      transform 0.22s var(--ease-out),
+      visibility 0.22s;
+    pointer-events: none;
+  }
+  .site-nav.open {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    pointer-events: auto;
+  }
+  .site-nav > .nav-link {
+    opacity: 0;
+    transform: translateY(-6px);
+    transition:
+      opacity 0.2s var(--ease-out),
+      transform 0.24s var(--ease-out);
+  }
+  .site-nav.open > .nav-link {
+    opacity: 1;
+    transform: none;
+    transition-delay: calc(min(var(--nav-i, 0), 6) * 22ms);
+  }
+  .topbar .nav-link { height: 48px; padding: 0; text-align: left; font-size: 16px; }
+  .topbar:has(.header-actions > button:nth-child(4)) > .brand { max-width: calc(100% - 280px); }
+  .topbar > .brand { max-width: calc(100% - 160px); }
+  .topbar .nav-admin { font-size: 15px; opacity: .85; }
+  .topbar .nav-link:not(.nav-admin) + .nav-admin { border-top: 1px solid var(--surface-2); margin-top: 4px; }
+  .topbar button.about-link { display: none; }
+  .topbar button.about-link ~ .theme-toggle { margin-left: auto; }
+  .topbar .header-actions > .contact-button:not(.about-link),
+  .topbar .header-actions > .login-button:not(.theme-toggle) { display: none !important; }
+}
+@media (min-width: 641px) {
+  .topbar .nav-admin, .topbar .nav-contacts { display: none; }
+  .topbar .header-actions > .about-link { display: none; }
+  .topbar > .site-nav { margin-left: auto; margin-right: 4px; }
+  .topbar > .header-actions { margin-left: 0; }
+  .topbar .header-actions > .theme-toggle { margin-left: 12px; }
+}
+
+/* ---- О нас: редактируемый блок ссылок по центру ---- */
+.about-links {
+  max-width: 720px;
+  margin: 32px auto 0;
+  text-align: center;
+}
+.about-links p {
+  margin: 0 0 8px;
+}
+.about-links a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+/* ---- Оферта: блок реквизитов продавца ---- */
+.seller-block {
+  margin-top: 28px;
+  padding: 20px;
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+.seller-block-title {
+  margin: 0 0 10px;
+  font-size: 18px;
+  color: var(--text);
+}
+.seller-kind {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.seller-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.seller-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.seller-row dt {
+  min-width: 120px;
+  color: var(--faint);
+}
+.seller-row dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.seller-details {
+  margin-top: 14px;
+  font-size: 14px;
+}
+.seller-details p:last-child {
+  margin-bottom: 0;
+}
+.seller-date {
+  margin: 14px 0 0;
+  color: var(--faint);
+  font-size: 13px;
+}
+@media (max-width: 600px) {
+  .seller-block {
+    padding: 16px;
+  }
+  .seller-row dt {
+    min-width: 100%;
   }
 }

@@ -199,10 +199,20 @@ function AboutEditor({ ctx }: { ctx: Ctx }) {
     <label>Заголовок<input value={d.title} onChange={event => set({ title: event.target.value })}/></label>
     <label>Текст (# заголовок, ## подзаголовок, - список, **жирный**, *курсив*, [текст](https://…))<textarea rows={9} value={d.text} onChange={event => set({ text: event.target.value })}/></label>
     <label>Заголовок галереи<input value={d.galleryTitle} onChange={event => set({ galleryTitle: event.target.value })}/></label>
+    {d.contacts.map((item, index) => {
+      const patch = (change: Partial<ContactItem>) => set({ contacts: d.contacts.map(row => row.id === item.id ? { ...row, ...change } : row) })
+      const move = (step: -1 | 1) => { const to = index + step; if (to < 0 || to >= d.contacts.length) return; const next = [...d.contacts]; [next[index], next[to]] = [next[to], next[index]]; set({ contacts: next }) }
+      return <div className="tg-card tg-form" key={item.id}>
+        <select value={item.type} onChange={event => patch({ type: event.target.value as ContactType })}>{Object.entries(CONTACT_TYPES).map(([key, info]) => <option key={key} value={key}>{info.name}</option>)}</select>
+        <input placeholder="Текст (необязательно)" value={item.label} onChange={event => patch({ label: event.target.value })}/>
+        <input placeholder={CONTACT_TYPES[item.type].placeholder} value={item.value} onChange={event => patch({ value: event.target.value })}/>
+        <div className="tg-row"><button type="button" className="secondary-button" onClick={() => move(-1)}>↑</button><button type="button" className="secondary-button" onClick={() => move(1)}>↓</button><button type="button" className="secondary-button tg-danger" onClick={() => set({ contacts: d.contacts.filter(row => row.id !== item.id) })}>Удалить</button></div>
+      </div>
+    })}
+    <button type="button" className="secondary-button" onClick={() => set({ contacts: [...d.contacts, { id: makeId(), type: 'instagram', label: '', value: '' }] })}>+ Добавить ссылку</button>
+    {d.links.trim() && <label>Старые ссылки (текстом, можно очистить после переноса в список выше)<textarea rows={3} value={d.links} onChange={event => set({ links: event.target.value })}/></label>}
     <div className="tg-photos">{d.images.map(image => <div key={image.id}><img src={image.url} alt=""/><button type="button" aria-label="Убрать фото" onClick={() => set({ images: d.images.filter(item => item.id !== image.id) })}>×</button></div>)}</div>
     <label>Добавить фото в галерею<input type="file" accept="image/*" multiple disabled={busy} onChange={event => { void addImages(event.target.files); event.target.value = '' }}/></label>
-    <label className="tg-check"><input type="checkbox" checked={d.contactsButton} onChange={event => set({ contactsButton: event.target.checked })}/> Кнопка контактов</label>
-    <label>Подпись кнопки контактов<input value={d.contactsLabel} onChange={event => set({ contactsLabel: event.target.value })}/></label>
     <label className="tg-check"><input type="checkbox" checked={d.catalogButton} onChange={event => set({ catalogButton: event.target.checked })}/> Кнопка «К каталогу»</label>
     <label>Подпись кнопки каталога<input value={d.catalogLabel} onChange={event => set({ catalogLabel: event.target.value })}/></label>
     <label>Адрес / где купить (под кнопками)<input value={d.addressTitle} onChange={event => set({ addressTitle: event.target.value })}/></label>

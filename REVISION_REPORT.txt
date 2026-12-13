@@ -1,0 +1,128 @@
+ОТЧЁТ О РЕВИЗИИ И ОЧИСТКЕ ПРОЕКТА
+======================================================================
+Дата: 12.12.2026
+Источники: локальный репозиторий + ahatov.online.zip (выгрузка SprintHost)
+
+
+1. НАЙДЕННЫЕ ДУБЛИ И МУСОР (в ahatov.online.zip / локально)
+======================================================================
+В production-выгрузке ahatov.online.zip:
+  a) public_html/ostrovok/  — ПОЛНАЯ КОПИЯ Node-приложения внутри публичной
+     папки, включает node_modules (jimp, zod и др.), package-lock.json,
+     дубли server/*.mjs и несколько старых dist/ с разными хэшами.
+     Назначение: остаток неудачной распаковки. В новую сборку не включён.
+  b) public_html/public_html/  — вложенная копия статики (index.html и
+     assets с УСТАРЕВШИМИ хэшами main-*.js). Двойная вложенность.
+     В новую сборку не включён.
+  c) ostrovok/dist/assets/  — накоплено ~9 разных main-*.js, 8 fonts-*.js,
+     ~10 tg-*.js от предыдущих сборок. В новую сборку попал только
+     актуальный набор (main-DvM9P1KB.js и его спутники).
+  d) ostrovok/server/thumb.mjs — МЁРТВЫЙ КОД: server/server.mjs его не
+     импортирует и makeThumb нигде не вызывается. Зависимость jimp тоже
+     не используется. В новую сборку не включён.
+  e) 4 старых релизных zip в корне выгрузки — не трогались.
+
+Локально в репозитории:
+  f) .kilo/worktrees/furtive-buffet и .kilo/worktrees/internal-brand —
+     устаревшие git-worktree от Agent Manager (тот же коммит 860bc3e).
+     В сборку не входят (уже в .gitignore через .kilo/).
+  g) 7 старых zip в корне (sprinthost deploy.zip, sprinthost deploy (2).zip,
+     sprinthost-deploy.zip, sprinthost-production-2026-12-12.zip,
+     sprinthost-update*.zip) — НЕ трогались и не перезаписывались.
+  h) data/catalog.json (58 КБ) в корне — старый локальный seed, сервером
+     не используется (сервер читает server/data/catalog.json). Оставлен
+     как есть, т.к. назначение нельзя удалять без решения владельца.
+
+
+2. СВЕРКА КОДА: ЛОКАЛЬНОЕ vs PRODUCTION
+======================================================================
+  server/server.mjs   — побайтово ИДЕНТИЧЕН (SHA совпадает).
+  server/xlsx.mjs     — ИДЕНТИЧЕН.
+  server/telegram.mjs — ИДЕНТИЧЕН.
+  dist (сборка)       — index.html совпадает по SHA с public_html/index.html
+                        из выгрузки; main-DvM9P1KB.js тот же.
+Вывод: локальный код = развёрнутый код. Новых невыпущенных правок кода,
+которые терялись бы при сборке из production, НЕТ. Сборка сделана из
+актуальных локальных исходников.
+
+
+3. СВЕРКА ДАННЫХ: ЛОКАЛЬНОЕ vs PRODUCTION (НЕ ПЕРЕЗАПИСЫВАЛОСЬ)
+======================================================================
+  catalog.json (prod ostrovok/server/data): 165 товаров,
+      последнее изменение 2026-12-12T11:12:51Z («Железный человек»).
+  catalog.json (local server/data):          168 товаров,
+      последнее изменение 2026-12-12T10:59:21Z.
+  Товары, есть только локально (3):
+      - da42a860-3ee9-4029-a293-546d114a45eb
+      - google-sheets-name-соня
+      - google-sheets-name-дизель-еблан
+  Товары, есть только на проде: НЕТ.
+  Изображения, на которые ссылается локальный каталог, но которых нет
+  среди загруженных prod-references (2):
+      - /uploads/b29801fc-0ea7-47f8-b1e3-7f363fe3db8a.jpg
+      - /uploads/1a1c34a3-43c8-4fe0-8662-ea0dabe48ca4.webp
+  Оба файла физически есть в локальном server/uploads.
+  Категории: локально 24, на проде 22 (только локальные: «газявная», «отец»).
+
+РЕШЕНИЕ (по подтверждению владельца): production-zip собран с ПУСТЫМИ
+  ostrovok/server/data/ и ostrovok/server/uploads/. Живые данные хоста
+  не перезаписываются. Локальные 3 товара + 2 картинки вынесены в
+  ОТДЕЛЬНУЮ папку local-data-snapshot/ (НЕ входит в архив, НЕ деплоится)
+  для ручного слияния через админку/скрипт (см. DEPLOY_GUIDE.txt, п.3).
+
+
+4. ЧТО ВНЕСЕНО В ahatov-production-final.zip
+======================================================================
+  public_html/  — 14 файлов: .htaccess, index.html, tg.html, manifest.json,
+                  favicon.svg, apple-touch-icon.png, assets/ (8 файлов,
+                  актуальные хэши main-DvM9P1KB.js, fonts-*, tg-*).
+  ostrovok/     — 21 файл: app.js (UTF-8), package.json, .env.example,
+                  dist/ (копия статики), server/server.mjs, telegram.mjs,
+                  xlsx.mjs, config.example.json, пустые server/data/,
+                  server/uploads/, tmp/restart.txt.
+Всего записей в архиве: 37. Размер: ~410 КБ.
+
+
+5. ИСКЛЮЧЕНО ИЗ АРХИВА
+======================================================================
+  .git/, .kilo/, node_modules/ (в т.ч. вложенные из public_html/ostrovok),
+  *.zip, dist-мусор, server/config.json (секреты), server/data/*,
+  server/uploads/*, server/data/sessions.json, .env (реальные),
+  local-data-snapshot/, data/ (старый seed), tests/, docs/, README*,
+  AI_INSTRUCTIONS.txt, thumb.mjs (мёртвый), дубли public_html/public_html,
+  public_html/ostrovok.  Проверено: 0 вхождений node_modules/.git/секретов.
+
+
+6. ПРОВЕРКИ, ВЫПОЛНЕННЫЕ ПЕРЕД ФОРМИРОВАНИЕМ ZIP
+======================================================================
+  [OK] npm run build — успешно (tsc -b + vite build, 1602 модуля, 2.19s).
+  [OK] index.html ссылается на существующие assets/main-DvM9P1KB.js,
+       fonts--KBQm_CX.js, fonts-DV6_xTzy.css — все присутствуют.
+  [OK] tg.html ссылается на tg-hRzDYKHl.js и tg-COSBQnwh.css — есть.
+  [OK] .htaccess: PassengerAppRoot = .../ostrovok, app.js, DirectoryIndex.
+  [OK] app.js: корректный UTF-8, импортирует ./server/server.mjs.
+  [OK] server.mjs routes: /api/health, login, refresh, logout, tg-auth,
+       GET/PUT /api/catalog, /api/upload, GET /api/export.xlsx, /uploads/*,
+       /sitemap.xml, /robots.txt — сохранены.
+  [OK] Пути сервера: distDir=ostrovok/dist, dataDir=ostrovok/server/data,
+       uploadDir=ostrovok/server/uploads — совпадают со структурой архива.
+  [OK] В архиве ровно одна public_html/ и одна ostrovok/ (без вложенности).
+  [OK] Секретов нет: server/config.json, sessions.json, .env отсутствуют.
+  [OK] Живые данные (catalog.json, uploads) в архив не включены.
+
+ОГРАНИЧЕНИЕ: реальный деплой и проверка https://ahatov.online не выполнялись
+(по условию задачи). Проверка — локальная сборка + инспекция содержимого zip.
+
+
+7. ДОПОЛНИТЕЛЬНАЯ ПРОВЕРКА ПЕРЕД ВЫПУСКОМ
+======================================================================
+
+  [FIX] Обнаружено: при отсутствии ostrovok/data/catalog.json (seed) сервер
+        падает на первом boot, если server/data/catalog.json отсутствует.
+        Добавлен безопасный seed ostrovok/data/catalog.json (пустой каталог).
+        На действующем хосте он не используется (живой server/data на месте).
+  [OK] Smoke-test распакованного архива на 127.0.0.1:3999:
+        /api/health 200, / 200 (2933 B), /sitemap.xml 200 (есть /print,/offer),
+        /robots.txt 200, /print 200, /offer 200. stderr пуст.
+  [OK] node --check server.mjs, telegram.mjs, xlsx.mjs — без ошибок.
+  [OK] Финальный zip: 38 записей, 420169 B, без node_modules/.git/секретов/дублей.

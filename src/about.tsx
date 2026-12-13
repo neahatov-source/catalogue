@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Phone, MapPin, Clock, Pencil, ChevronDown, ChevronLeft, ChevronRight, EyeOff, Pause, Play, X } from 'lucide-react'
+import { contactHref, parseContacts, type ContactItem } from './contacts'
+import { Printer, MapPin, Clock, Pencil, ChevronDown, ChevronLeft, ChevronRight, EyeOff, Pause, Play, X } from 'lucide-react'
 
 export type AboutImage = { id: string; url: string }
 export type About = {
@@ -17,11 +18,13 @@ export type About = {
   addressTitle: string
   addressUrl: string
   hours: string
+  links: string
+  contacts: ContactItem[]
 }
 
 export const DEFAULT_ABOUT: About = {
   enabled: false, title: 'О нас', galleryTitle: 'Галерея', galleryEnabled: true, text: '', images: [],
-  contactsButton: true, catalogButton: true, contactsLabel: 'Контакты', catalogLabel: 'К каталогу', addressTitle: '', addressUrl: '', hours: ''
+  contactsButton: true, catalogButton: true, contactsLabel: 'Контакты', catalogLabel: 'К каталогу', addressTitle: '', addressUrl: '', hours: '', links: '', contacts: []
 }
 
 export function parseAbout(raw?: string): About {
@@ -42,23 +45,50 @@ export function parseAbout(raw?: string): About {
       catalogLabel: str(data.catalogLabel, DEFAULT_ABOUT.catalogLabel),
       addressTitle: str(data.addressTitle, ''),
       hours: str(data.hours, ''),
+      links: str(data.links, ''),
+      contacts: parseContacts({ contactsJson: JSON.stringify(data.contacts ?? []) }),
       addressUrl: (() => { const u = str(data.addressUrl, '').trim(); if (!u || /^https?:\/\//i.test(u)) return u; return /^[\w-]+(\.[\w-]+)+(\/|$)/.test(u) ? `https://${u}` : '' })()
     }
   } catch { return { ...DEFAULT_ABOUT } }
 }
 
 export function serializeAbout(about: About): string {
-  return JSON.stringify(about)
+  return JSON.stringify({ ...about, contacts: about.contacts.filter(item => item.value.trim()).map(item => ({ id: item.id, type: item.type, label: item.label.trim(), value: item.value.trim() })) })
 }
 
 // Мини-разметка: **жирный**, *курсив*, [текст](https://ссылка), «# » заголовок, «## » подзаголовок, «- » список.
-function inline(text: string): ReactNode[] {
+// Автоссылки: https://…, домены (instagram.com/name, t.me/name), почта, телефон и @ник (платформа берётся из слов в строке: инста/тг/вк).
+const AUTO_LINK = /(https?:\/\/[^\s<>]+|(?:www\.)?(?:[\w-]+\.)+(?:com|ru|org|net|io|me|ee|ly|su|shop|store|online|site|app|art|club|рф)(?:\/[^\s<>]*)?|[\w.+-]+@[\w-]+\.[\w.-]+|\+?\d[\d\s()-]{8,}\d|@[A-Za-z0-9_.]{2,})/gi
+function linkify(text: string, ctx: string, base: number): ReactNode[] {
+  return text.split(AUTO_LINK).map((chunk, i) => {
+    const key = `${base}-${i}`
+    if (i % 2 === 0 || !chunk) return chunk ? <span key={key}>{chunk}</span> : null
+    const tail = chunk.match(/[.,;:!?)]+$/)?.[0] || ''
+    const raw = tail ? chunk.slice(0, -tail.length) : chunk
+    let href = ''
+    if (/^https?:\/\//i.test(raw)) href = raw
+    else if (raw.startsWith('@')) {
+      const nick = raw.slice(1)
+      if (/инст|insta|\big\b/i.test(ctx)) href = `https://instagram.com/${nick}`
+      else if (/тг|тел|tg|telegram/i.test(ctx)) href = `https://t.me/${nick}`
+      else if (/вк|vk/i.test(ctx)) href = `https://vk.com/${nick}`
+    }
+    else if (/^[\w.+-]+@[\w-]+\.[\w.-]+$/.test(raw)) href = `mailto:${raw}`
+    else if (/^\+?\d[\d\s()-]+$/.test(raw)) href = `tel:${raw.replace(/[^\d+]/g, '')}`
+    else href = `https://${raw}`
+    if (!href) return <span key={key}>{chunk}</span>
+    const external = !/^(mailto|tel):/i.test(href)
+    return <span key={key}><a href={href} {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}>{raw}</a>{tail}</span>
+  })
+}
+
+function inline(text: string, ctx: string = text): ReactNode[] {
   return text.split(/(\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g).filter(Boolean).map((part, index) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) return <strong key={index}>{part.slice(2, -2)}</strong>
     if (part.startsWith('*') && part.endsWith('*') && part.length > 2) return <em key={index}>{part.slice(1, -1)}</em>
     const link = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/)
     if (link && /^(https?:\/\/|mailto:|tel:)/i.test(link[2].trim())) return <a key={index} href={link[2].trim()} target="_blank" rel="noreferrer">{link[1]}</a>
-    return <span key={index}>{part}</span>
+    return <span key={index}>{linkify(part, ctx, index)}</span>
   })
 }
 
@@ -87,9 +117,10 @@ type SectionProps = {
   onEdit: () => void
   onContacts: () => void
   onCatalog: () => void
+  onPrint: () => void
 }
 
-export function AboutSection({ about, isAdmin, hasContacts, onEdit, onContacts, onCatalog }: SectionProps) {
+export function AboutSection({ about, isAdmin, onEdit, onCatalog, onPrint }: SectionProps) {
   const showGallery = about.galleryEnabled && about.images.length > 0
   const hasContent = Boolean(about.title.trim() || about.text.trim() || showGallery)
   if (!about.enabled) {
@@ -97,7 +128,6 @@ export function AboutSection({ about, isAdmin, hasContacts, onEdit, onContacts, 
     return <section className="about-section about-off" aria-label="О нас (скрыто)"><span><EyeOff size={16}/> Блок «О нас» скрыт с сайта</span><button type="button" className="secondary-button" onClick={onEdit}><Pencil size={14}/> Настроить</button></section>
   }
   if (!hasContent && !isAdmin) return null
-  const showContacts = about.contactsButton && hasContacts
   return <section className="about-section" id="about" aria-label={about.title || 'О нас'}>
     {isAdmin && <button type="button" className="about-edit secondary-button" onClick={onEdit}><Pencil size={14}/> Изменить «О нас»</button>}
     <div className={`about-grid ${showGallery ? 'has-images' : ''}`}>
@@ -109,14 +139,18 @@ export function AboutSection({ about, isAdmin, hasContacts, onEdit, onContacts, 
       </div>
       {showGallery && <AboutGallery title={about.galleryTitle} images={about.images}/>}
     </div>
-    {(showContacts || about.catalogButton || about.addressTitle.trim() || about.addressUrl || about.hours.trim()) && <div className="about-actions">
-      {showContacts && <button type="button" className="primary-button" onClick={onContacts}><Phone size={15}/> {about.contactsLabel || 'Контакты'}</button>}
+    {(about.contacts.length > 0 || about.links.trim()) && <div className="about-links">
+      {about.contacts.map(item => { const href = contactHref(item); const text = item.label || item.value; return <p key={item.id}>{href ? <a href={href} {...(/^(mailto|tel):/i.test(href) ? {} : { target: '_blank', rel: 'noreferrer' })}>{text}</a> : text}</p> })}
+      {about.links.trim() && renderRichText(about.links)}
+    </div>}
+    <div className="about-actions">
+      <button type="button" className="secondary-button" onClick={onPrint}><Printer size={15}/> Заказная печать</button>
       {about.catalogButton && <button type="button" className="secondary-button" onClick={onCatalog}><ChevronDown size={15}/> {about.catalogLabel || 'К каталогу'}</button>}
       {(about.addressTitle.trim() || about.addressUrl) && (about.addressUrl
         ? <a className="about-address" href={about.addressUrl} target="_blank" rel="noreferrer"><MapPin size={16}/> {about.addressTitle.trim() || 'Показать на карте'}</a>
         : <span className="about-address"><MapPin size={16}/> {about.addressTitle}</span>)}
       {about.hours.trim() && <span className="about-hours"><Clock size={16}/> {about.hours}</span>}
-    </div>}
+    </div>
   </section>
 }
 

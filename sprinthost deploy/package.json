@@ -1,0 +1,9 @@
+{
+  "name": "da-ty-gonish-public-catalog",
+  "private": true,
+  "version": "3.1.0",
+  "main": "app.js",
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

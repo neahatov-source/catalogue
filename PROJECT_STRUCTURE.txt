@@ -1,0 +1,127 @@
+DA TY GONISH / AНАТОВ.ONLINE — ИТОГОВАЯ СТРУКТУРА ПРОЕКТА
+======================================================================
+Ревизия выполнена 12.12.2026. Основание: локальные исходники + ahatov.online.zip
+(полная выгрузка действующего сайта с SprintHost).
+
+
+1. ЛОКАЛЬНЫЙ РЕПОЗИТОРИЙ (исходники)
+======================================================================
+
+Корень репозитория
+  src/                  Исходники React 18 + TypeScript + Vite
+  server/               Node.js HTTP-сервер + API + хелперы (исходники)
+  public/               Статические файлы, копируемые Vite как есть
+  index.html            Входная HTML-страница основного сайта
+  tg.html               Входная HTML-страница Telegram Mini App
+  vite.config.ts        2 входа: main и tg; proxy /api и /uploads на dev API
+  tsconfig*.json        Конфигурация TypeScript
+  package.json          Скрипты + зависимости (react, react-dom, lucide-react)
+  package-lock.json     Зафиксированные версии зависимостей
+  AI_INSTRUCTIONS.txt   Карта проекта (актуальная)
+  PROJECT_STRUCTURE.txt Этот файл
+  DEPLOY_GUIDE.txt      Инструкция по обновлению на SprintHost
+  REVISION_REPORT.txt   Отчёт о найденных дублях и изменениях
+  dist/                 Результат `npm run build` (в git не входит)
+  node_modules/         Установленные зависимости (в git не входит)
+  data/                 ЛОКАЛЬНЫЙ seed/устаревшая копия каталога (58 КБ).
+                        НЕ используется production-сервером.
+  server/data/          Локальные рабочие данные каталога (в git не входит)
+  server/uploads/       Локальные загруженные изображения (в git не входит)
+  server/config.json    Локальные секреты (в git не входит)
+  local-data-snapshot/  Отдельный снимок локальных данных для ручного слияния.
+                        НЕ входит в production-zip и НЕ разворачивается.
+  ahatov.online.zip     Исходная выгрузка production (55 МБ)
+  *.zip (остальные)     Старые релизные архивы и дубли (не трогались)
+
+Исходники src/
+  main.tsx              Точка входа основного сайта
+  App.tsx               Главный компонент: каталог, поиск, фильтры, админка
+  ProductPage.tsx       Детальная страница товара
+  about.tsx             Страница «О нас»
+  infoPages.tsx         Информационные страницы /print и /offer
+  AppearancePanel.tsx   Панель настройки оформления
+  VisualEditor.tsx      Визуальный редактор блоков/оформления
+  appearance.ts         Модель оформления (источник правды)
+  types.ts              Основные типы предметной области
+  storage.ts            Тип CatalogState + IndexedDB для временных файлов
+  cloud.ts              Клиентский HTTP-слой к /api (login/refresh/logout,
+                        catalog, upload, export.xlsx)
+  catalogTools.ts       Чистые функции поиска/фильтрации/недавних
+  profiles.ts           Профили каталога, нормализация, форматирование цены
+  contacts.ts           Типы контактов и преобразование в ссылки
+  googleSheetsImport.ts Импорт из Google Sheets
+  backup.ts             Экспорт/импорт резервных копий
+  productCode.ts        Короткие коды товаров
+  reveal.ts             Анимация появления при прокрутке
+  fonts.css / fonts.config.ts / fontLoader.ts    Система шрифтов
+  styles.css            Глобальные стили основного сайта
+  tg/main.tsx           Точка входа Telegram Mini App
+  tg/tg.css             Стили Telegram Mini App
+  fonts/                Локальные шрифты (otf/ttf)
+  vite-env.d.ts         Типы окружения Vite
+
+Исходники server/
+  server.mjs            Главный HTTP-сервер: конфиг, пароли, сессии, все
+                        /api/* маршруты, uploads, раздача dist, SEO
+                        (/product/*, /sitemap.xml, /robots.txt),
+                        GET /api/export.xlsx (только админ)
+  dev.mjs               Запуск API + Vite для разработки
+  telegram.mjs          Telegram-бот (long polling)
+  xlsx.mjs              Генерация XLSX для экспорта
+  config.example.json   Шаблон конфигурации без секретов
+
+
+2. PRODUCTION-СБОРКА ahatov-production-final.zip
+======================================================================
+Архив разворачивается в ~/domains/ahatov.online/ и содержит ДВЕ папки рядом:
+
+  public_html/                 документ-корень сайта (Passenger)
+    .htaccess                  PassengerAppRoot = .../ostrovok
+    index.html, tg.html
+    manifest.json, favicon.svg, apple-touch-icon.png
+    assets/                    собранные JS/CSS/шрифты (хэшированные)
+
+  ostrovok/                    Node-приложение вне публичной папки
+    app.js                     стартовый файл Passenger (UTF-8)
+    package.json               main=app.js, engines.node>=22
+    .env.example               шаблон переменных (без секретов)
+    dist/                      копия сборки (нужна серверу для SSR-страниц)
+    server/
+      server.mjs
+      telegram.mjs
+      xlsx.mjs
+      config.example.json      плейсхолдеры — заменить на хосте
+      data/                    ПУСТО: каталог/sessions живут на хосте
+      uploads/                 ПУСТО: изображения живут на хосте
+    tmp/restart.txt            сигнал перезапуска Passenger
+
+Сервер читает:
+  distDir     = ostrovok/dist
+  dataDir     = ostrovok/server/data
+  uploadDir   = ostrovok/server/uploads
+  configFile  = ostrovok/server/config.json   (создаётся вами на хосте)
+
+
+3. ПОТОК ДАННЫХ
+======================================================================
+  Browser  →  /api/*  (same-origin, Passenger проксирует в Node)
+           ←  index.html + assets/ из public_html
+  Node     →  server/data/catalog.json  (состояние каталога)
+           →  server/uploads/<uuid>.<ext>  (изображения)
+           →  server/config.json  (учётки, Telegram, секреты)
+  Telegram Mini App  →  /tg  →  ostrovok/dist/tg.html
+
+
+4. ВАЖНО
+======================================================================
+- server/server.mjs в production выгрузке и локальный побайтово совпадают.
+- Локальный dist/ собран из актуальных исходников (`npm run build`, 12.12.2026)
+  и совпадает по хэшу index.html с public_html/ в выгрузке.
+- server/data и server/uploads в архиве ПУСТЫЕ. Живые данные из выгрузки
+  (165 товаров, uploads) остаются на хосте и в архив не попадают.
+- Локальные 3 товара и 2 изображения, которых нет на хосте, вынесены
+  отдельно в local-data-snapshot/ для ручного слияния (см. DEPLOY_GUIDE.txt).
+- server/thumb.mjs из production-выгрузки — мёртвый код (server.mjs его
+  не импортирует). В сборку не включён.
+- data/catalog.json в корне — старый локальный seed (58 КБ), сервером
+  не используется. Оставлен как есть (удаление по решению владельца).

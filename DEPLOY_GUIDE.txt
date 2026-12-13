@@ -1,0 +1,103 @@
+DEPLOY GUIDE — ОБНОВЛЕНИЕ ahatov.online (SprintHost / Passenger)
+======================================================================
+Архив: ahatov-production-final.zip
+Собран: 12.12.2026 из локальных исходников (`npm run build`).
+Структура после распаковки в ~/domains/ahatov.online/:
+  public_html/    статика
+  ostrovok/       Node-приложение
+
+
+0. ПРЕДВАРИТЕЛЬНО: РЕЗЕРВНАЯ КОПИЯ ЖИВЫХ ДАННЫХ (обязательно)
+======================================================================
+Через SSH или файловый менеджер панели сохраните на хост-диске / у себя:
+  ostrovok/server/data/catalog.json
+  ostrovok/server/data/sessions.json
+  ostrovok/server/uploads/          (все файлы)
+  ostrovok/server/config.json       (секреты/учётки — НЕ загружайте никуда)
+
+Пример (SSH):
+  cd ~/domains/ahatov.online/ostrovok
+  mkdir -p ~/backup-$(date +%F)
+  cp -a server/data server/uploads server/config.json ~/backup-$(date +%F)/
+
+
+1. ОБНОВЛЕНИЕ СУЩЕСТВУЮЩЕГО САЙТА (сохраняя данные)
+======================================================================
+НЕ трогайте на хосте:
+  ostrovok/server/data/
+  ostrovok/server/uploads/
+  ostrovok/server/config.json
+
+Загрузите / распакуйте из архива поверх только:
+  public_html/                — статика целиком
+  ostrovok/dist/              — копия статики
+  ostrovok/server/server.mjs
+  ostrovok/server/telegram.mjs
+  ostrovok/server/xlsx.mjs
+  ostrovok/app.js             — если менялся (можно всегда)
+  ostrovok/package.json       — если менялся
+  ostrovok/server/config.example.json (необязательно)
+
+Затем перезапуск Passenger:
+  touch ~/domains/ahatov.online/ostrovok/tmp/restart.txt
+
+Проверка:
+  https://ahatov.online/               — открывается сайт
+  https://ahatov.online/api/health     — {"ok":true}
+  https://ahatov.online/print          — страница «Заказная печать»
+  https://ahatov.online/offer          — публичная оферта
+  https://ahatov.online/sitemap.xml    — содержит /print и /offer
+  админ-вход, каталог, Excel-экспорт GET /api/export.xlsx
+
+
+2. УСТАНОВКА С НУЛЯ (новый хост / чистая папка)
+======================================================================
+1) В панели SprintHost выберите Node.js 22+ для ahatov.online.
+2) Распакуйте архив в ~/domains/ahatov.online/ — появятся public_html/ и ostrovok/.
+3) Создайте ostrovok/server/config.json по образцу config.example.json:
+     {
+       "port": 3001,
+       "siteUrl": "https://ahatov.online",
+       "telegramWebAppUrl": "https://ahatov.online/tg",
+       "adminEmail": "ваш@email",
+       "adminPasswordHash": "<scrypt-хеш>",
+       "telegramBotToken": "...",
+       "telegramAllowedUser": "..."
+     }
+   Сервер принимает и открытый adminPassword — но лучше сразу прописать хеш.
+4) Восстановите живой каталог и изображения из вашей резервной копии:
+     cp -a ~/backup-XXXX/server/data/catalog.json  ostrovok/server/data/
+     cp -a ~/backup-XXXX/server/data/sessions.json ostrovok/server/data/
+     cp -a ~/backup-XXXX/server/uploads/.          ostrovok/server/uploads/
+   Если бэкапа нет — возьмите data и uploads из ahatov.online.zip
+   (папка ahatov.online/ostrovok/server/).
+5) mkdir -p ostrovok/tmp && touch ostrovok/tmp/restart.txt
+6) Откройте сайт и /api/health.
+
+
+3. СЛИЯНИЕ ЛОКАЛЬНЫХ ДАННЫХ (local-data-snapshot/) — ПО РЕШЕНИЮ ВЛАДЕЛЬЦА
+======================================================================
+Локальные данные содержат 3 товара и 2 изображения, которых нет на хосте:
+  товары: da42a860-…, «…соня», «…дизель-еблан»
+  изображения: b29801fc-…jpg, 1a1c34a3-…webp
+Никогда не перезаписывайте catalog.json целиком — на хосте правки новее по
+времени (Железный человек обновлён 12.12.2026 11:12 UTC).
+
+Рекомендуемый путь:
+  A. Скопируйте 2 картинки в живые uploads:
+       cp local-data-snapshot/server/uploads/* ostrovok/server/uploads/
+  B. 3 товара перенесите вручную через админ-панель (создать/импорт),
+     либо, если нужен пакетный перенос, сначала сделайте бэкап, затем
+     объедините JSON скриптом по id (не заменой файла).
+  C. Откройте сайт и проверьте, что старые 165 товаров на месте.
+
+
+4. ПРИМЕЧАНИЯ
+======================================================================
+- Зависимости ставить не нужно: сервер использует только встроенные модули
+  Node. (jimp/thumb.mjs не используются и в сборку не входят.)
+- Telegram-бот в Passenger работает, пока приложение активно; при простое
+  Passenger усыпляет процесс. Сайт/админка от этого не зависят.
+- Перезапуск после правок server/*.mjs или config.json:
+  touch ~/domains/ahatov.online/ostrovok/tmp/restart.txt
+- Не распаковывайте архив внутрь public_html/ — получится двойная вложенность.

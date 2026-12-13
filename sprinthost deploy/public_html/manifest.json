@@ -1,0 +1,11 @@
+{
+  "name": "да ты гонишь — каталог",
+  "short_name": "каталог",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#101211",
+  "theme_color": "#030609",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

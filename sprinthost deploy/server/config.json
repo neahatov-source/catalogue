@@ -1,0 +1,9 @@
+{
+  "port": 3001,
+  "siteUrl": "https://ahatov.online",
+  "telegramWebAppUrl": "https://ahatov.online/tg",
+  "adminEmail": "admin@ostrovok.local",
+  "telegramBotToken": "9022002031:AAHhYXrvgKbhj-bCR1vyVgq9BJ7R-XO1pBo",
+  "telegramAllowedUser": "@northibe",
+  "adminPasswordHash": "scrypt$93a849dd19b6f13caae03eae40327f8b$799f0c45bd92133365c670605d5a900663ce1df4e2b288e410e5f04265e8d818e172edbb6490dcaff17e8d1e160f10d72e91424a565876408e3582b81a618002"
+}

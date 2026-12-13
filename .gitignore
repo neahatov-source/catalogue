@@ -8,3 +8,6 @@ dist/
 server/config.json
 server/uploads/
 server/data/
+
+# Локальный снимок данных (не деплоится)
+local-data-snapshot/

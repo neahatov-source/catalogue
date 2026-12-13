@@ -39,6 +39,14 @@ export async function saveCloudCatalog(state: CatalogState, token: string): Prom
   const result = await request('/catalog', { method: 'PUT', headers, body: JSON.stringify(state) })
   if (result?.revision) revision = result.revision
 }
+export async function downloadCatalogXlsx(token: string): Promise<Blob> {
+  const response = await fetch(`${API}/export.xlsx`, { cache: 'no-store', headers: { Authorization: `Bearer ${token}` } })
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(data.error || `Ошибка сервера (${response.status})`)
+  }
+  return response.blob()
+}
 export async function uploadCloudImage(file: File, token: string): Promise<string> {
   const result = await request('/upload', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) }, body: file })
   return result.url
