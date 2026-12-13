@@ -762,6 +762,16 @@ export default function App() {
     setDetail(null)
   }
 
+  function handleHeaderClick(event: React.MouseEvent<HTMLElement>) {
+    const target = event.target
+    if (!(target instanceof Element) || target.closest('button, a:not(.brand), .site-nav.open')) return
+
+    // У логотипа и свободной области шапки одно действие. В каталоге сохраняем поиск и фильтры.
+    event.preventDefault()
+    window.scrollTo({ top: 0, behavior: catalogVisible ? 'smooth' : 'instant' })
+    if (!catalogVisible) window.location.reload()
+  }
+
   // Смена темы: новая тема раскрывается кругом от кнопки (View Transitions). Без поддержки или при reduced-motion переключается сразу.
   function toggleTheme(button: HTMLElement) {
     const next = theme === 'dark' ? 'light' : 'dark'
@@ -1285,9 +1295,9 @@ export default function App() {
 
   return <div className="app-shell">{!loaderGone && <div className="loading-screen loading-fade" aria-hidden="true">Загрузка</div>}
     {catalogLoadError && <div className="form-error" role="alert" style={{ margin: '12px auto', maxWidth: 1100, padding: 14 }}>Каталог не загружен с сервера: {catalogLoadError}. Проверь, что локальный сервер запущен.</div>}
-    <header className={`topbar ${headerHidden ? 'topbar-hidden' : ''}`} onClick={event => { const target = event.target as HTMLElement; if (detail && target.closest('.brand')) return; if (!target.closest('button, a:not(.brand)')) window.scrollTo({ top: 0, behavior: 'smooth' }) }}>
+    <header className={`topbar ${headerHidden ? 'topbar-hidden' : ''}`} onClick={handleHeaderClick}>
       <button type="button" className={`login-button icon-only nav-toggle${navOpen ? ' is-open' : ''}`} aria-label={navOpen ? 'Закрыть меню' : 'Меню'} aria-expanded={navOpen} onClick={() => setNavOpen(open => !open)}><span className="nav-toggle-lines" aria-hidden="true"><span/><span/><span/></span></button>
-      <a className="brand brand-text" href="#top" onClick={event => { event.preventDefault(); if (detail) closeDetail(); else if (aboutPage) closeAbout(); else if (infoPage) closeInfo() }}><b>{content.brand}</b></a>
+      <a className="brand brand-text" href={catalogVisible ? '#top' : window.location.href}><b>{content.brand}</b></a>
       <nav className={`site-nav${navOpen ? ' open' : ''}`} aria-label="Разделы">
         <button type="button" className="nav-link" style={{ '--nav-i': 0 } as React.CSSProperties} aria-current={!detail && !aboutPage && !infoPage ? 'page' : undefined} onClick={() => { setNavOpen(false); if (infoPage || aboutPage || detail) goCatalog(); else window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Каталог</button>
         {(about.enabled || isAdmin) && <button type="button" className="nav-link nav-about" style={{ '--nav-i': 1 } as React.CSSProperties} aria-current={aboutPage ? 'page' : undefined} onClick={() => { setNavOpen(false); openAbout() }}>{about.title.trim() || 'О нас'}</button>}
