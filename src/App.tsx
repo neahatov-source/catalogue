@@ -786,7 +786,7 @@ export default function App() {
     const url = '/product/' + encodeURIComponent(code)
     if (!detail) listScrollRef.current = window.scrollY
     // Переход между похожими товарами заменяет запись, чтобы «Назад» вёл в каталог, а не по цепочке товаров.
-    if (history.state?.ostDetail) history.replaceState({ ostDetail: code }, '', url)
+    if (detail) history.replaceState(history.state?.ostDetail ? { ostDetail: code } : null, '', url)
     else history.pushState({ ostDetail: code }, '', url)
     const photo = origin?.querySelector<HTMLImageElement>('img')
     changePage(() => setDetail(product), photo, '.detail-main-image')
@@ -802,7 +802,14 @@ export default function App() {
     const target = event.target
     if (!(target instanceof Element) || target.closest('button, a:not(.brand), .site-nav.open')) return
 
-    // У логотипа и свободной области шапки одно действие. В каталоге сохраняем поиск и фильтры.
+    if (detail && target.closest('.brand')) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+      event.preventDefault()
+      setNavOpen(false)
+      closeDetail()
+      return
+    }
+
     event.preventDefault()
     window.scrollTo({ top: 0, behavior: catalogVisible ? 'smooth' : 'instant' })
     if (!catalogVisible) window.location.reload()
@@ -1340,7 +1347,7 @@ export default function App() {
     <header className={`topbar ${headerHidden ? 'topbar-hidden' : ''}`} onClick={handleHeaderClick}>
       <div className="scroll-progress" aria-hidden="true" ref={progressRef}/>
       <button type="button" className={`login-button icon-only nav-toggle${navOpen ? ' is-open' : ''}`} aria-label={navOpen ? 'Закрыть меню' : 'Меню'} aria-expanded={navOpen} onClick={() => setNavOpen(open => !open)}><span className="nav-toggle-lines" aria-hidden="true"><span/><span/><span/></span></button>
-      <a className="brand brand-text" href={catalogVisible ? '#top' : window.location.href}><b>{content.brand}</b></a>
+      <a className="brand brand-text" href={detail ? '/' : catalogVisible ? '#top' : window.location.href}><b>{content.brand}</b></a>
       <nav className={`site-nav${navOpen ? ' open' : ''}`} aria-label="Разделы">
         <button type="button" className="nav-link" style={{ '--nav-i': 0 } as React.CSSProperties} aria-current={!detail && !aboutPage && !infoPage ? 'page' : undefined} onClick={() => { setNavOpen(false); if (infoPage || aboutPage || detail) goCatalog(); else window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Каталог</button>
         {(about.enabled || isAdmin) && <button type="button" className="nav-link nav-about" style={{ '--nav-i': 1 } as React.CSSProperties} aria-current={aboutPage ? 'page' : undefined} onClick={() => { setNavOpen(false); openAbout() }}>{about.title.trim() || 'О нас'}</button>}
