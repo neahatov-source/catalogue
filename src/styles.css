@@ -118,22 +118,47 @@ textarea {
   padding: 0 var(--gutter);
 }
 .loading-screen {
-  display: grid;
-  place-items: center;
-  min-height: 100dvh;
-  color: var(--muted);
-  font-family: "Unbounded", system-ui, sans-serif;
-  font-weight: 500;
-}
-/* Первый экран загрузки без фона: прячем бегущий текст, чтобы не просвечивал. Затухающий экран непрозрачный. */
-body:has(.app-shell.loading-screen) #appearance-wall {
-  visibility: hidden !important;
-}
-.loading-fade {
   position: fixed;
   inset: 0;
-  z-index: 9999;
+  overflow: hidden;
   background: var(--bg);
+  z-index: 9999;
+}
+.skeleton-content {
+  max-width: 1680px;
+  margin: auto;
+  padding: calc(20px + env(safe-area-inset-top, 0px)) var(--gutter) 0;
+}
+.skeleton-content > div:not(.product-grid), .skeleton-card > * {
+  display: block;
+  background: var(--surface);
+  border-radius: var(--r);
+}
+.skeleton-brand { width: 116px; height: 24px; }
+.skeleton-title { width: min(60%, 580px); height: 40px; margin-top: 54px; }
+.skeleton-subtitle { width: min(44%, 210px); height: 16px; margin-top: 18px; }
+.skeleton-search { height: 48px; margin: 28px 0 16px; }
+.skeleton-filters { width: 120px; height: 36px; margin-bottom: 50px; }
+@media (max-width: 640px) {
+  .skeleton-brand { width: 86px; margin: 0 auto; }
+  .skeleton-title { margin-top: 36px; height: 56px; }
+  .skeleton-filters { width: 100%; }
+}
+.skeleton-card > div { aspect-ratio: 1; }
+.skeleton-card > span { width: 76%; height: 14px; margin-top: 16px; }
+.skeleton-card > span:last-child { width: 38%; height: 12px; margin-top: 10px; }
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton-content {
+    mask-image: linear-gradient(110deg, #000 38%, #0005 50%, #000 62%);
+    mask-size: 300% 100%;
+    animation: skeleton-sweep 1.65s linear infinite;
+  }
+  @keyframes skeleton-sweep {
+    from { mask-position: 100% 0; }
+    to { mask-position: 0 0; }
+  }
+}
+.loading-fade {
   pointer-events: none;
   animation: loader-out 0.55s ease 0.05s forwards;
 }
@@ -585,6 +610,37 @@ body:has(.app-shell.loading-screen) #appearance-wall {
   .product-card[data-reveal="pending"]:not(:focus-within) {
     opacity: 0.18;
   }
+}
+.product-grid .product-card { position: relative; }
+.product-grid .card-category { max-width: calc(100% - 64px); }
+.product-grid .hidden-label { top: 54px; }
+.card-favorite {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  transition: opacity 160ms ease;
+}
+.card-favorite::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--overlay);
+  backdrop-filter: blur(8px);
+}
+.card-favorite svg { position: relative; }
+.card-favorite[aria-pressed="true"]::before { background: var(--accent); }
+.card-favorite[aria-pressed="true"] { color: var(--on-accent); }
+@media (hover: hover) and (pointer: fine) {
+  .product-card:not(:hover, :focus-within) .card-favorite[aria-pressed="false"] { opacity: 0; }
 }
 .product-card {
   min-width: 0;
@@ -2412,9 +2468,20 @@ button.contact-button {
   }
 }
 
+.scroll-progress {
+  position: absolute;
+  top: calc(100% + 1px);
+  left: 0;
+  width: 100%;
+  height: 2px;
+  pointer-events: none;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+}
 /* Hairline separator under the header (overrides the earlier 2px) */
 .topbar {
-  border-bottom: 1px solid var(--text);
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
 }
 @media (min-resolution: 2dppx) {
   .topbar {
@@ -2933,6 +3000,54 @@ button.contact-button {
   border: 0;
   border-radius: var(--r);
 }
+.photo-viewer {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+}
+.photo-viewer::backdrop { background: transparent; }
+.photo-viewer .zoom-close { z-index: 3; }
+.photo-viewer .zoom-close, .photo-viewer .gallery-arrow, .photo-viewer .gallery-counter {
+  background: rgba(24, 24, 24, 0.72);
+  color: white;
+}
+.photo-viewer .zoom-size { right: 64px; }
+.photo-viewer .gallery-counter { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+.photo-stage {
+  display: flex;
+  container-type: size;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.photo-stage img {
+  display: block;
+  flex: none;
+  margin: auto;
+  width: 100%;
+  width: min(100cqw, calc(100cqh * var(--photo-ratio, 1)));
+  height: auto;
+  user-select: none;
+  cursor: zoom-in;
+  touch-action: pan-y pinch-zoom;
+}
+.photo-stage img.is-enlarged {
+  width: 200%;
+  width: min(200cqw, calc(200cqh * var(--photo-ratio, 1)));
+  max-width: none;
+  max-height: none;
+  cursor: grab;
+  touch-action: manipulation;
+}
+.photo-stage img.is-enlarged:active { cursor: grabbing; }
+.pp-view .detail-zoom { touch-action: pan-y pinch-zoom; }
 .gallery-thumbs button {
   transition: opacity 0.15s;
 }
@@ -4309,7 +4424,7 @@ body {
   .pp-offer { animation: pp-enter 260ms var(--ease-out) 35ms backwards; }
   .pp-tools { animation: pp-enter 260ms var(--ease-out) 60ms backwards; }
   .pp-info { animation: pp-enter 260ms var(--ease-out) 85ms backwards; }
-  .pp-favorite.is-added[aria-pressed="true"] svg {
+  :is(.card-favorite, .pp-favorite).is-added[aria-pressed="true"] svg {
     animation: pp-star 300ms ease-out;
   }
   .card-arrow,
@@ -4515,7 +4630,7 @@ body:has(#appearance-wall) .wall-toggle {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .app-shell > .about-page {
+  .app-shell > .about-page.about-enter {
     animation: none;
   }
 }
@@ -4537,6 +4652,20 @@ body:has(#appearance-wall) .wall-toggle {
   min-height: 48px;
   padding-top: 8px;
 }
+/* Переход от миниатюры к фото товара и обратно. */
+::view-transition-group(product-photo) {
+  animation-duration: 380ms;
+  animation-timing-function: var(--ease-out);
+  z-index: 1;
+}
+::view-transition-old(product-photo),
+::view-transition-new(product-photo) {
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+}
+:root:active-view-transition .pp-gallery { opacity: 1 !important; }
+
 /* ---- Смена темы: круг раскрывается от кнопки ---- */
 :root.theme-switching::view-transition-old(root),
 :root.theme-switching::view-transition-new(root) {

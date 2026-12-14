@@ -33,7 +33,8 @@ import { InfoPage, infoPageFromPath, INFO_TITLES, parseInfoTexts, buildPagesJson
 import type { InfoPageKey, Seller } from './infoPages'
 import type { About } from './about'
 import { ensureCodes, findByCode } from './productCode'
-import ProductPage from './ProductPage'
+import ProductPage, { FavoriteButton } from './ProductPage'
+import { changePage } from './pageTransition'
 import type { ContactItem, ContactType } from './contacts'
 
 const DEFAULT_CATEGORIES = ['Полимер', 'FDM']
@@ -190,6 +191,21 @@ function Highlight({ text, query }: { text: string; query: string }) {
 // Single place that normalizes site texts, including the legacy brand name from old catalogs.
 function normalizeContent(raw?: Record<string, string>): SiteContent {
   return { ...DEFAULT_CONTENT, ...(raw || {}) }
+}
+
+function CatalogSkeleton({ fading = false }: { fading?: boolean }) {
+  return <div className={`loading-screen${fading ? ' loading-fade' : ''}`} role="status" aria-label="Загрузка каталога" aria-hidden={fading}>
+    <div className="skeleton-content" aria-hidden="true">
+      <div className="skeleton-brand"/>
+      <div className="skeleton-title"/>
+      <div className="skeleton-subtitle"/>
+      <div className="skeleton-search"/>
+      <div className="skeleton-filters"/>
+      <div className="product-grid">
+        {Array.from({ length: 12 }, (_, i) => <div className="skeleton-card" key={i}><div/><span/><span/></div>)}
+      </div>
+    </div>
+  </div>
 }
 
 export default function App() {
@@ -452,6 +468,7 @@ export default function App() {
     topSuppressUntil.current = performance.now() + 500
     setShowTop(false)
   }, [loaderGone])
+  const progressRef = useRef<HTMLDivElement>(null)
   const [headerHidden, setHeaderHidden] = useState(false)
   // Кнопка «Наверх»: появляется, когда страница прокручена примерно на полтора экрана.
   const [showTop, setShowTop] = useState(false)
@@ -537,6 +554,7 @@ export default function App() {
       const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
       const rawY = window.scrollY
       const y = Math.min(Math.max(0, rawY), max)
+      if (progressRef.current) progressRef.current.style.transform = `scaleX(${max ? y / max : 0})`
       const delta = y - lastY
       lastY = y
       // iOS: резиновая прокрутка у краёв и клавиатура дают ложные события, шапку не трогаем.
@@ -552,7 +570,14 @@ export default function App() {
     }
     const onScroll = () => { if (!ticking) { ticking = true; requestAnimationFrame(update) } }
     window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
+    const resize = 'ResizeObserver' in window ? new ResizeObserver(onScroll) : null
+    resize?.observe(document.body)
+    window.addEventListener('resize', onScroll)
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+      resize?.disconnect()
+    }
   }, [])
 
   useEffect(() => {
@@ -721,9 +746,20 @@ export default function App() {
       let code = ''
       if (match) { try { code = decodeURIComponent(match[1]) } catch { code = match[1] } }
       const opened = code ? findByCode(ensureCodes(productsRef.current), code) : undefined
-      setDetail(opened || null)
-      setAboutPage(/^\/about\/?$/.test(window.location.pathname)); setInfoPage(infoPageFromPath(window.location.pathname))
-      setFilterMenuOpen(Boolean(state?.ostMenu))
+      const about = /^\/about\/?$/.test(window.location.pathname)
+      const info = infoPageFromPath(window.location.pathname)
+      const update = () => {
+        setDetail(opened || null)
+        setAboutPage(about)
+        setInfoPage(info)
+        setFilterMenuOpen(Boolean(state?.ostMenu))
+      }
+      const page = document.querySelector<HTMLElement>('.pp')
+      if (page?.dataset.productId && !opened && !info && !about) {
+        const selector = `.product-grid [data-product-id="${CSS.escape(page.dataset.productId)}"] .card-image img`
+        changePage(update, page.querySelector<HTMLImageElement>('.detail-main-image'), selector)
+      } else if (page || opened || info || about || document.querySelector('.about-page')) changePage(update)
+      else update()
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
@@ -745,21 +781,21 @@ export default function App() {
     else setFilterMenuOpen(false)
   }
 
-  // Окно товара живёт в истории браузера: кнопка «Назад» закрывает его, а адрес содержит #p=<id>.
-  function openDetail(product: Product) {
+  function openDetail(product: Product, origin?: HTMLElement) {
     const code = product.code || product.id
     const url = '/product/' + encodeURIComponent(code)
     if (!detail) listScrollRef.current = window.scrollY
     // Переход между похожими товарами заменяет запись, чтобы «Назад» вёл в каталог, а не по цепочке товаров.
     if (history.state?.ostDetail) history.replaceState({ ostDetail: code }, '', url)
     else history.pushState({ ostDetail: code }, '', url)
-    setDetail(product)
+    const photo = origin?.querySelector<HTMLImageElement>('img')
+    changePage(() => setDetail(product), photo, '.detail-main-image')
   }
 
   function closeDetail() {
     if (history.state?.ostDetail) { history.back(); return }
     if (window.location.pathname.startsWith('/product/')) history.replaceState(null, '', '/')
-    setDetail(null)
+    changePage(() => setDetail(null))
   }
 
   function handleHeaderClick(event: React.MouseEvent<HTMLElement>) {
@@ -799,15 +835,17 @@ export default function App() {
     if (!detail && !aboutPage && !infoPage) listScrollRef.current = window.scrollY
     aboutEnter.current = true
     history.pushState({ ostInfo: key }, '', '/' + key); setNavOpen(false)
-    setDetail(null)
-    setAboutPage(false)
-    setInfoPage(key)
+    changePage(() => {
+      setDetail(null)
+      setAboutPage(false)
+      setInfoPage(key)
+    })
   }
 
   function closeInfo() {
     if (history.state?.ostInfo) { history.back(); return }
     if (infoPageFromPath(window.location.pathname)) history.replaceState(null, '', '/')
-    setInfoPage(null)
+    changePage(() => setInfoPage(null))
   }
 
   function openAbout() {
@@ -815,24 +853,28 @@ export default function App() {
     aboutEnter.current = true
     if (!detail) listScrollRef.current = window.scrollY
     history.pushState({ ostAbout: true }, '', '/about')
-    setDetail(null)
-    setAboutPage(true)
+    changePage(() => {
+      setDetail(null)
+      setAboutPage(true)
+    })
   }
 
   function closeAbout() {
     if (history.state?.ostAbout) { history.back(); return }
     if (window.location.pathname.startsWith('/about')) history.replaceState(null, '', '/')
-    setAboutPage(false)
+    changePage(() => setAboutPage(false))
   }
 
   // Переход строго в каталог из любой страницы (товар, «О нас», оферта, печать), без history.back().
   function goCatalog() {
     if (history.state?.ostDetail || history.state?.ostAbout || history.state?.ostInfo || /^\/(about|print|offer|product)/.test(window.location.pathname)) history.replaceState(null, '', '/')
     listScrollRef.current = 0
-    setDetail(null)
-    setAboutPage(false)
-    setInfoPage(null)
-    setNavOpen(false)
+    changePage(() => {
+      setDetail(null)
+      setAboutPage(false)
+      setInfoPage(null)
+      setNavOpen(false)
+    })
   }
 
   function goCatalogFromAbout() {
@@ -1291,11 +1333,12 @@ export default function App() {
     setNewFieldLabel('')
   }
 
-  if (!loaded || !minWaitDone) return <div className="app-shell loading-screen">Загрузка</div>
+  if (!loaded || !minWaitDone) return <CatalogSkeleton/>
 
-  return <div className="app-shell">{!loaderGone && <div className="loading-screen loading-fade" aria-hidden="true">Загрузка</div>}
+  return <div className="app-shell">{!loaderGone && <CatalogSkeleton fading/>}
     {catalogLoadError && <div className="form-error" role="alert" style={{ margin: '12px auto', maxWidth: 1100, padding: 14 }}>Каталог не загружен с сервера: {catalogLoadError}. Проверь, что локальный сервер запущен.</div>}
     <header className={`topbar ${headerHidden ? 'topbar-hidden' : ''}`} onClick={handleHeaderClick}>
+      <div className="scroll-progress" aria-hidden="true" ref={progressRef}/>
       <button type="button" className={`login-button icon-only nav-toggle${navOpen ? ' is-open' : ''}`} aria-label={navOpen ? 'Закрыть меню' : 'Меню'} aria-expanded={navOpen} onClick={() => setNavOpen(open => !open)}><span className="nav-toggle-lines" aria-hidden="true"><span/><span/><span/></span></button>
       <a className="brand brand-text" href={catalogVisible ? '#top' : window.location.href}><b>{content.brand}</b></a>
       <nav className={`site-nav${navOpen ? ' open' : ''}`} aria-label="Разделы">
@@ -1404,8 +1447,8 @@ export default function App() {
               if (!chips.length) return null
               return <div className="active-filters">{chips.map(chip => <span className="filter-tag" key={chip.key}>{chip.label}<button type="button" onClick={chip.remove} aria-label={`Убрать фильтр: ${chip.label}`}><X size={13}/></button></span>)}<button type="button" className="reset-filters" onClick={() => { resetFilters(); setShowFavoritesOnly(false); pickCategory('Все') }}>Сбросить все</button></div>
             })()}
-            {visible.length ? <div ref={gridRef} className={`product-grid ${columnCount === 'auto' ? '' : `cols-${columnCount}`}`}>{visible.slice(0, shownLimit).map(product => <article className={`product-card ${product.hidden ? 'product-hidden' : ''}`} key={product.id}>
-              <button className="card-open" onClick={() => openDetail(product)}>
+            {visible.length ? <div ref={gridRef} className={`product-grid ${columnCount === 'auto' ? '' : `cols-${columnCount}`}`}>{visible.slice(0, shownLimit).map(product => <article className={`product-card ${product.hidden ? 'product-hidden' : ''}`} key={product.id} data-product-id={product.id}>
+              <button className="card-open" onClick={event => openDetail(product, event.currentTarget)}>
                 <div className="card-image">
                   {imageUrls[product.id] ? <img src={imageUrls[product.id]} alt={product.name} width={400} height={400} loading="lazy" decoding="async"/> : <div className="image-placeholder"><ImageIcon size={42}/><span>{product.imageMissing ? 'ПОКА НЕТ ФОТО' : 'ФОТОГРАФИЯ'}</span></div>}
                   <span className="card-category">{product.category}</span>
@@ -1421,6 +1464,7 @@ export default function App() {
                   </div>
                 </div>
               </button>
+              <FavoriteButton product={product} active={favorites.includes(product.id)} onToggle={toggleFavorite} compact/>
               {isAdmin && <div className="card-admin"><button onClick={() => startEdit(product)}><Pencil size={14}/> Изменить</button><button onClick={() => duplicateProduct(product)}><Copy size={14}/> Дублировать</button><button onClick={() => toggleHidden(product)}>{product.hidden ? <Eye size={14}/> : <EyeOff size={14}/>} {product.hidden ? 'Показать' : 'Скрыть'}</button><button onClick={() => removeProduct(product)}><Trash2 size={14}/> Удалить</button></div>}
             </article>)}</div> : <div className="empty-state"><Search size={30}/><b>{search.trim() ? `По запросу «${search.trim()}» ничего не найдено` : 'Ничего не найдено'}</b><span>Проверь написание, попробуй артикул, материал или часть названия, либо ослабь фильтры.</span><div className="empty-actions">{search.trim() && <button type="button" className="secondary-button" onClick={() => { setSearch(''); searchRef.current?.focus() }}><X size={15}/> Очистить поиск</button>}{(filtersCount > 0 || selectedCategory !== 'Все' || showFavoritesOnly) && <button type="button" className="secondary-button" onClick={() => { resetFilters(); setShowFavoritesOnly(false); pickCategory('Все') }}>Сбросить фильтры</button>}</div></div>}
             {visible.length > shownLimit && <div className="load-more" ref={setMoreEl} aria-hidden="true"/>}
@@ -1429,7 +1473,7 @@ export default function App() {
       </section>
       {recentProducts.length > 0 && <section className="recent-section" aria-label="Вы недавно смотрели">
         <div className="recent-heading"><h3><History size={16}/> Вы недавно смотрели</h3><button type="button" className="reset-filters" onClick={() => setRecentIds([])}>Очистить историю</button></div>
-        <div className="recent-row">{recentProducts.map(product => <button type="button" key={product.id} className="recent-item" onClick={() => openDetail(product)}><span className="recent-thumb">{imageUrls[product.id] ? <img src={imageUrls[product.id]} alt="" width={96} height={96} loading="lazy"/> : <ImageIcon size={22}/>}</span><b>{product.name}</b><small>{formatPrice(product.price) || product.category}</small></button>)}</div>
+        <div className="recent-row">{recentProducts.map(product => <button type="button" key={product.id} className="recent-item" onClick={event => openDetail(product, event.currentTarget)}><span className="recent-thumb">{imageUrls[product.id] ? <img src={imageUrls[product.id]} alt="" width={96} height={96} loading="lazy"/> : <ImageIcon size={22}/>}</span><b>{product.name}</b><small>{formatPrice(product.price) || product.category}</small></button>)}</div>
       </section>}
     </main>
     {detail && <ProductPage key={detail.id} product={detail} products={shopProducts} imageUrls={imageUrls} specLabels={Object.fromEntries(profile.fields.map(field => [field.key, field.label]))} favorites={favorites} isAdmin={isAdmin} hasContacts={contacts.length > 0} contactLabel={content.contactLabel} siteName={content.brand} onBack={closeDetail} onOpen={openDetail} onToggleFavorite={toggleFavorite} onContacts={() => setContactsOpen(true)} onCopyLink={product => void copyProductLink(product)} onCopySku={sku => void copySku(sku)} onEdit={startEdit} onToggleHidden={toggleHidden}/>}

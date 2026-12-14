@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Image as ImageIcon, Link2, Pencil, Phone, Star, X, ZoomIn } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Image as ImageIcon, Link2, Pencil, Phone, Star, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Availability, Product } from './types'
 import { formatPrice } from './profiles'
 
@@ -16,7 +16,7 @@ type Props = {
   contactLabel: string
   siteName: string
   onBack: () => void
-  onOpen: (product: Product) => void
+  onOpen: (product: Product, origin: HTMLElement) => void
   onToggleFavorite: (id: string) => void
   onContacts: () => void
   onCopyLink: (product: Product) => void
@@ -34,36 +34,141 @@ function setMeta(selector: string, attr: 'name' | 'property', key: string, value
   return () => { if (created) el!.remove(); else if (previous !== null) el!.setAttribute('content', previous) }
 }
 
+export function FavoriteButton({ product, active, onToggle, compact = false }: {
+  product: Product
+  active: boolean
+  onToggle: (id: string) => void
+  compact?: boolean
+}) {
+  const [clicked, setClicked] = useState(false)
+  const label = active ? 'Убрать из избранного' : 'Добавить в избранное'
+  return <button type="button" className={`${compact ? 'card-favorite' : 'secondary-button pp-favorite'}${clicked ? ' is-added' : ''}`}
+    aria-label={compact ? `${label} — ${product.name}` : undefined} aria-pressed={active} title={label}
+    onClick={() => { setClicked(true); onToggle(product.id) }}>
+    <Star size={compact ? 18 : 17} fill={active ? 'currentColor' : 'none'}/>
+    {!compact && (active ? 'В избранном' : 'В избранное')}
+  </button>
+}
+
+function useSwipe(step: (delta: number) => void) {
+  const start = useRef<React.Touch | null>(null)
+  return {
+    onTouchStart(event: React.TouchEvent) {
+      start.current = event.touches.length === 1 ? event.touches[0] : null
+    },
+    onTouchCancel() { start.current = null },
+    onTouchEnd(event: React.TouchEvent) {
+      const touch = start.current
+      start.current = null
+      if (!touch || event.touches.length) return
+      const dx = event.changedTouches[0].clientX - touch.clientX
+      const dy = event.changedTouches[0].clientY - touch.clientY
+      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.4) step(dx < 0 ? 1 : -1)
+    }
+  }
+}
+
+function PhotoViewer({ photo, position, count, step, close }: {
+  photo: { url: string; label: string }
+  position: number
+  count: number
+  step: (delta: number) => void
+  close: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const stage = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
+  const moved = useRef(false)
+  const [enlarged, setEnlarged] = useState(false)
+  const swipe = useSwipe(turn)
+
+  function turn(delta: number) {
+    if (count < 2) return
+    setEnlarged(false)
+    step(delta)
+  }
+
+  useLayoutEffect(() => {
+    const viewer = dialog.current!
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    viewer.showModal()
+    return () => { viewer.close(); document.body.style.overflow = prev }
+  }, [])
+
+  useLayoutEffect(() => {
+    const el = stage.current!
+    el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2
+    el.scrollTop = (el.scrollHeight - el.clientHeight) / 2
+  }, [enlarged, position])
+
+  return <dialog ref={dialog} className="zoom-overlay photo-viewer" aria-label="Просмотр фото" {...(enlarged ? {} : swipe)}
+    onCancel={close} onClick={event => { if (event.target === event.currentTarget) close() }}
+    onKeyDown={event => {
+      event.stopPropagation()
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault()
+        turn(event.key === 'ArrowLeft' ? -1 : 1)
+      }
+    }}>
+    <button type="button" className="zoom-close" onClick={close} aria-label="Закрыть просмотр"><X size={20}/></button>
+    <div className="photo-stage" ref={stage}
+      onClick={event => { if (event.target === event.currentTarget && !moved.current) close() }}
+      onPointerDown={event => {
+        moved.current = false
+        if (!enlarged || event.pointerType !== 'mouse') return
+        const el = event.currentTarget
+        drag.current = { x: event.clientX, y: event.clientY, left: el.scrollLeft, top: el.scrollTop }
+        const target = event.target as HTMLElement
+        target.setPointerCapture(event.pointerId)
+      }}
+      onPointerMove={event => {
+        const from = drag.current
+        if (!from) return
+        const dx = event.clientX - from.x, dy = event.clientY - from.y
+        if (Math.hypot(dx, dy) < 4 && !moved.current) return
+        moved.current = true
+        event.currentTarget.scrollLeft = from.left - dx
+        event.currentTarget.scrollTop = from.top - dy
+      }}
+      onLostPointerCapture={() => { drag.current = null }}>
+      <img key={photo.url} className={enlarged ? 'is-enlarged' : 'img-fade'} src={photo.url} alt={photo.label} draggable={false}
+        onLoad={event => {
+          const image = event.currentTarget
+          image.style.setProperty('--photo-ratio', String(image.naturalWidth / image.naturalHeight))
+        }}
+        onClick={() => { if (!moved.current) setEnlarged(value => !value) }}/>
+    </div>
+    <button type="button" className="zoom-close zoom-size" onClick={() => setEnlarged(value => !value)}
+      aria-label={enlarged ? 'Уменьшить фото' : 'Увеличить фото'}>{enlarged ? <ZoomOut size={20}/> : <ZoomIn size={20}/>}</button>
+    {count > 1 && <>
+      <button type="button" className="gallery-arrow gallery-prev" onClick={() => turn(-1)} aria-label="Предыдущее фото"><ChevronLeft size={20}/></button>
+      <button type="button" className="gallery-arrow gallery-next" onClick={() => turn(1)} aria-label="Следующее фото"><ChevronRight size={20}/></button>
+      <span className="gallery-counter" aria-live="polite">{position + 1} / {count}</span>
+    </>}
+  </dialog>
+}
+
 /** Галерея и информация о товаре, ниже — похожие товары. */
 export default function ProductPage(props: Props) {
   const { product, products, imageUrls, specLabels, favorites, isAdmin, hasContacts, contactLabel, siteName } = props
   const [index, setIndex] = useState(0)
-  const [zoom, setZoom] = useState<number | null>(null)
+  const [viewing, setViewing] = useState(false)
   const [fade, setFade] = useState(false)
-  const [favoriteClicked, setFavoriteClicked] = useState(false)
 
   const pictures = useMemo(() => [
     ...((product.imageUrl || imageUrls[product.id]) ? [{ id: 'main', label: 'Основное фото', url: product.imageUrl || imageUrls[product.id] || '' }] : []),
     ...(product.gallery || []).map((item, i) => ({ id: item.id || String(i), label: item.label || `Фото ${i + 2}`, url: item.imageUrl || '' }))
   ].filter(item => item.url), [product, imageUrls])
 
-  const current = pictures[Math.min(index, Math.max(0, pictures.length - 1))]
-  const step = (delta: number) => { setFade(true); setIndex(i => (i + delta + pictures.length) % pictures.length) }
-  const stepZoom = (delta: number) => setZoom(z => z === null ? null : (z + delta + pictures.length) % pictures.length)
-
-  // Полноэкранный просмотр: стрелки и Escape, прокрутка страницы заблокирована.
-  useEffect(() => {
-    if (zoom === null) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.stopPropagation(); setZoom(null) }
-      else if (event.key === 'ArrowLeft' && pictures.length > 1) stepZoom(-1)
-      else if (event.key === 'ArrowRight' && pictures.length > 1) stepZoom(1)
-    }
-    window.addEventListener('keydown', onKey, true)
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => { window.removeEventListener('keydown', onKey, true); document.body.style.overflow = prev }
-  }, [zoom, pictures.length])
+  const position = Math.min(index, Math.max(0, pictures.length - 1))
+  const current = pictures[position]
+  function step(delta: number) {
+    if (pictures.length < 2) return
+    setFade(true)
+    setIndex(i => (Math.min(i, pictures.length - 1) + delta + pictures.length) % pictures.length)
+  }
+  const swipe = useSwipe(step)
 
   // Похожие: та же категория и подкатегория важнее, затем материал и теги. Всегда не более 4.
   const similar = useMemo(() => {
@@ -138,7 +243,7 @@ export default function ProductPage(props: Props) {
     ...((product.tags || []).length ? [['Теги', (product.tags || []).join(', ')] as [string, string]] : [])
   ]
 
-  return <article className="pp" itemScope itemType="https://schema.org/Product">
+  return <article className="pp" data-product-id={product.id} itemScope itemType="https://schema.org/Product">
     <nav className="pp-crumbs" aria-label="Навигация">
       <button type="button" className="pp-back" onClick={props.onBack} aria-label="Вернуться в каталог"><ArrowLeft size={18}/> Каталог</button>
       {product.category && <><ChevronRight size={14} aria-hidden="true"/><span className="pp-trail">{product.category}</span></>}
@@ -147,18 +252,17 @@ export default function ProductPage(props: Props) {
       <section className="pp-gallery" aria-label="Фотографии товара">
         <div className="pp-view" tabIndex={0}
           onKeyDown={event => { if (pictures.length < 2) return; if (event.key === 'ArrowLeft') step(-1); if (event.key === 'ArrowRight') step(1) }}
-          onTouchStart={event => { event.currentTarget.dataset.x = String(event.touches[0].clientX) }}
-          onTouchEnd={event => { const dx = event.changedTouches[0].clientX - Number(event.currentTarget.dataset.x || 0); if (pictures.length > 1 && Math.abs(dx) > 40) step(dx < 0 ? 1 : -1) }}>
+          {...swipe}>
           {current
-            ? <button type="button" className="detail-zoom" onClick={() => setZoom(Math.min(index, pictures.length - 1))} aria-label="Открыть фото на весь экран"><img key={current.url} className={`detail-main-image${fade ? ' img-fade' : ''}`} itemProp="image" width={960} height={960} src={current.url} alt={`${product.name} — ${current.label}`}/><span className="zoom-hint"><ZoomIn size={16}/></span></button>
+            ? <button type="button" className="detail-zoom" onClick={() => setViewing(true)} aria-label="Открыть фото на весь экран"><img key={current.url} className={`detail-main-image${fade ? ' img-fade' : ''}`} itemProp="image" width={960} height={960} src={current.url} alt={`${product.name} — ${current.label}`}/><span className="zoom-hint"><ZoomIn size={16}/></span></button>
             : <div className="viewer-empty"><ImageIcon size={38}/><strong>{product.imageMissing ? 'Пока нет фото' : 'Фотография не загружена'}</strong></div>}
           {pictures.length > 1 && <>
             <button type="button" className="gallery-arrow gallery-prev" onClick={() => step(-1)} aria-label="Предыдущее фото"><ChevronLeft size={20}/></button>
             <button type="button" className="gallery-arrow gallery-next" onClick={() => step(1)} aria-label="Следующее фото"><ChevronRight size={20}/></button>
-            <span className="gallery-counter">{Math.min(index, pictures.length - 1) + 1} / {pictures.length}</span>
+            <span className="gallery-counter">{position + 1} / {pictures.length}</span>
           </>}
         </div>
-        {pictures.length > 1 && <div className="gallery-thumbs pp-thumbs">{pictures.map((picture, i) => <button type="button" key={picture.id} className={i === index ? 'active' : ''} onClick={() => { setFade(true); setIndex(i) }} aria-label={`Фото ${i + 1}`} aria-current={i === index}><img src={picture.url} alt={picture.label} width={84} height={84} loading="lazy"/></button>)}</div>}
+        {pictures.length > 1 && <div className="gallery-thumbs pp-thumbs">{pictures.map((picture, i) => <button type="button" key={picture.id} className={i === position ? 'active' : ''} onClick={() => { setFade(true); setIndex(i) }} aria-label={`Фото ${i + 1}`} aria-current={i === position}><img src={picture.url} alt={picture.label} width={84} height={84} loading="lazy"/></button>)}</div>}
       </section>
 
       <section className="pp-buy">
@@ -172,10 +276,7 @@ export default function ProductPage(props: Props) {
         </div>
         <div className="pp-actions pp-tools">
           {hasContacts && <button type="button" className="primary-button pp-contact" onClick={props.onContacts}><Phone size={17}/> {contactLabel || 'Связаться'}</button>}
-          <button type="button" className={`secondary-button pp-favorite${favoriteClicked ? ' is-added' : ''}`}
-            onClick={() => { setFavoriteClicked(true); props.onToggleFavorite(product.id) }} aria-pressed={fav}>
-            <Star size={17} fill={fav ? 'currentColor' : 'none'}/>{fav ? 'В избранном' : 'В избранное'}
-          </button>
+          <FavoriteButton product={product} active={fav} onToggle={props.onToggleFavorite}/>
           <button type="button" className="secondary-button pp-share" onClick={() => props.onCopyLink(product)} title="Скопировать ссылку" aria-label="Скопировать ссылку на товар"><Link2 size={17}/> Ссылка</button>
         </div>
         {isAdmin && <div className="pp-actions">
@@ -198,7 +299,7 @@ export default function ProductPage(props: Props) {
     {similar.length > 0 && <section className="pp-similar" aria-label="Смотрите также">
       <h2>Смотрите также</h2>
       <div className="pp-similar-grid">{similar.map(item => <article className="product-card" key={item.id}>
-        <button type="button" className="card-open" onClick={() => props.onOpen(item)}>
+        <button type="button" className="card-open" onClick={event => props.onOpen(item, event.currentTarget)}>
           <div className="card-image">{imageUrls[item.id] ? <img src={imageUrls[item.id]} alt={item.name} width={400} height={400} loading="lazy" decoding="async"/> : <div className="image-placeholder"><ImageIcon size={42}/><span>{item.imageMissing ? 'ПОКА НЕТ ФОТО' : 'ФОТОГРАФИЯ'}</span></div>}</div>
           <div className="card-copy">
             <h3>{item.name}</h3>
@@ -211,16 +312,7 @@ export default function ProductPage(props: Props) {
       </article>)}</div>
     </section>}
 
-    {zoom !== null && pictures[zoom] && <div className="zoom-overlay" role="dialog" aria-modal="true" aria-label="Просмотр фото" onClick={() => setZoom(null)}
-      onTouchStart={event => { event.currentTarget.dataset.x = String(event.touches[0].clientX) }}
-      onTouchEnd={event => { const dx = event.changedTouches[0].clientX - Number(event.currentTarget.dataset.x || 0); if (pictures.length > 1 && Math.abs(dx) > 50) stepZoom(dx < 0 ? 1 : -1) }}>
-      <img src={pictures[zoom].url} alt={pictures[zoom].label} onClick={event => event.stopPropagation()}/>
-      <button type="button" className="zoom-close" onClick={() => setZoom(null)} aria-label="Закрыть просмотр"><X size={20}/></button>
-      {pictures.length > 1 && <>
-        <button type="button" className="gallery-arrow gallery-prev" onClick={event => { event.stopPropagation(); stepZoom(-1) }} aria-label="Предыдущее фото"><ChevronLeft size={20}/></button>
-        <button type="button" className="gallery-arrow gallery-next" onClick={event => { event.stopPropagation(); stepZoom(1) }} aria-label="Следующее фото"><ChevronRight size={20}/></button>
-        <span className="gallery-counter">{zoom + 1} / {pictures.length}</span>
-      </>}
-    </div>}
+    {viewing && current && <PhotoViewer photo={current} position={position} count={pictures.length}
+      step={step} close={() => setViewing(false)}/>}
   </article>
 }
