@@ -338,9 +338,8 @@ export default function App() {
     setShowTop(false)
     if (overlay) window.scrollTo({ top: 0, behavior: 'instant' })
     else if (wasOverlay.current) {
-      const y = listScrollRef.current
-      window.scrollTo({ top: y, behavior: 'instant' })
-      requestAnimationFrame(() => window.scrollTo({ top: y, behavior: 'instant' }))
+      // Повторная прокрутка в следующем кадре сбивала первый жест после возврата.
+      window.scrollTo({ top: listScrollRef.current, behavior: 'instant' })
     }
     wasOverlay.current = overlay
     if (!aboutPage && !infoPage) aboutEnter.current = false
@@ -754,11 +753,7 @@ export default function App() {
         setInfoPage(info)
         setFilterMenuOpen(Boolean(state?.ostMenu))
       }
-      const page = document.querySelector<HTMLElement>('.pp')
-      if (page?.dataset.productId && !opened && !info && !about) {
-        const selector = `.product-grid [data-product-id="${CSS.escape(page.dataset.productId)}"] .card-image img`
-        changePage(update, page.querySelector<HTMLImageElement>('.detail-main-image'), selector)
-      } else if (page || opened || info || about || document.querySelector('.about-page')) changePage(update)
+      if (!opened && (info || about || document.querySelector('.about-page'))) changePage(update)
       else update()
     }
     window.addEventListener('popstate', onPop)
@@ -781,21 +776,20 @@ export default function App() {
     else setFilterMenuOpen(false)
   }
 
-  function openDetail(product: Product, origin?: HTMLElement) {
+  function openDetail(product: Product) {
     const code = product.code || product.id
     const url = '/product/' + encodeURIComponent(code)
     if (!detail) listScrollRef.current = window.scrollY
     // Переход между похожими товарами заменяет запись, чтобы «Назад» вёл в каталог, а не по цепочке товаров.
     if (detail) history.replaceState(history.state?.ostDetail ? { ostDetail: code } : null, '', url)
     else history.pushState({ ostDetail: code }, '', url)
-    const photo = origin?.querySelector<HTMLImageElement>('img')
-    changePage(() => setDetail(product), photo, '.detail-main-image')
+    setDetail(product)
   }
 
   function closeDetail() {
     if (history.state?.ostDetail) { history.back(); return }
     if (window.location.pathname.startsWith('/product/')) history.replaceState(null, '', '/')
-    changePage(() => setDetail(null))
+    setDetail(null)
   }
 
   function handleHeaderClick(event: React.MouseEvent<HTMLElement>) {
@@ -1454,8 +1448,8 @@ export default function App() {
               if (!chips.length) return null
               return <div className="active-filters">{chips.map(chip => <span className="filter-tag" key={chip.key}>{chip.label}<button type="button" onClick={chip.remove} aria-label={`Убрать фильтр: ${chip.label}`}><X size={13}/></button></span>)}<button type="button" className="reset-filters" onClick={() => { resetFilters(); setShowFavoritesOnly(false); pickCategory('Все') }}>Сбросить все</button></div>
             })()}
-            {visible.length ? <div ref={gridRef} className={`product-grid ${columnCount === 'auto' ? '' : `cols-${columnCount}`}`}>{visible.slice(0, shownLimit).map(product => <article className={`product-card ${product.hidden ? 'product-hidden' : ''}`} key={product.id} data-product-id={product.id}>
-              <button className="card-open" onClick={event => openDetail(product, event.currentTarget)}>
+            {visible.length ? <div ref={gridRef} className={`product-grid ${columnCount === 'auto' ? '' : `cols-${columnCount}`}`}>{visible.slice(0, shownLimit).map(product => <article className={`product-card ${product.hidden ? 'product-hidden' : ''}`} key={product.id}>
+              <button className="card-open" onClick={() => openDetail(product)}>
                 <div className="card-image">
                   {imageUrls[product.id] ? <img src={imageUrls[product.id]} alt={product.name} width={400} height={400} loading="lazy" decoding="async"/> : <div className="image-placeholder"><ImageIcon size={42}/><span>{product.imageMissing ? 'ПОКА НЕТ ФОТО' : 'ФОТОГРАФИЯ'}</span></div>}
                   <span className="card-category">{product.category}</span>
@@ -1480,7 +1474,7 @@ export default function App() {
       </section>
       {recentProducts.length > 0 && <section className="recent-section" aria-label="Вы недавно смотрели">
         <div className="recent-heading"><h3><History size={16}/> Вы недавно смотрели</h3><button type="button" className="reset-filters" onClick={() => setRecentIds([])}>Очистить историю</button></div>
-        <div className="recent-row">{recentProducts.map(product => <button type="button" key={product.id} className="recent-item" onClick={event => openDetail(product, event.currentTarget)}><span className="recent-thumb">{imageUrls[product.id] ? <img src={imageUrls[product.id]} alt="" width={96} height={96} loading="lazy"/> : <ImageIcon size={22}/>}</span><b>{product.name}</b><small>{formatPrice(product.price) || product.category}</small></button>)}</div>
+        <div className="recent-row">{recentProducts.map(product => <button type="button" key={product.id} className="recent-item" onClick={() => openDetail(product)}><span className="recent-thumb">{imageUrls[product.id] ? <img src={imageUrls[product.id]} alt="" width={96} height={96} loading="lazy"/> : <ImageIcon size={22}/>}</span><b>{product.name}</b><small>{formatPrice(product.price) || product.category}</small></button>)}</div>
       </section>}
     </main>
     {detail && <ProductPage key={detail.id} product={detail} products={shopProducts} imageUrls={imageUrls} specLabels={Object.fromEntries(profile.fields.map(field => [field.key, field.label]))} favorites={favorites} isAdmin={isAdmin} hasContacts={contacts.length > 0} contactLabel={content.contactLabel} siteName={content.brand} onBack={closeDetail} onOpen={openDetail} onToggleFavorite={toggleFavorite} onContacts={() => setContactsOpen(true)} onCopyLink={product => void copyProductLink(product)} onCopySku={sku => void copySku(sku)} onEdit={startEdit} onToggleHidden={toggleHidden}/>}

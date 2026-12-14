@@ -16,7 +16,7 @@ type Props = {
   contactLabel: string
   siteName: string
   onBack: () => void
-  onOpen: (product: Product, origin: HTMLElement) => void
+  onOpen: (product: Product) => void
   onToggleFavorite: (id: string) => void
   onContacts: () => void
   onCopyLink: (product: Product) => void
@@ -243,7 +243,7 @@ export default function ProductPage(props: Props) {
     ...((product.tags || []).length ? [['Теги', (product.tags || []).join(', ')] as [string, string]] : [])
   ]
 
-  return <article className="pp" data-product-id={product.id} itemScope itemType="https://schema.org/Product">
+  return <article className="pp" itemScope itemType="https://schema.org/Product">
     <nav className="pp-crumbs" aria-label="Навигация">
       <button type="button" className="pp-back" onClick={props.onBack} aria-label="Вернуться в каталог"><ArrowLeft size={18}/> Каталог</button>
       {product.category && <><ChevronRight size={14} aria-hidden="true"/><span className="pp-trail">{product.category}</span></>}
@@ -299,7 +299,7 @@ export default function ProductPage(props: Props) {
     {similar.length > 0 && <section className="pp-similar" aria-label="Смотрите также">
       <h2>Смотрите также</h2>
       <div className="pp-similar-grid">{similar.map(item => <article className="product-card" key={item.id}>
-        <button type="button" className="card-open" onClick={event => props.onOpen(item, event.currentTarget)}>
+        <button type="button" className="card-open" onClick={() => props.onOpen(item)}>
           <div className="card-image">{imageUrls[item.id] ? <img src={imageUrls[item.id]} alt={item.name} width={400} height={400} loading="lazy" decoding="async"/> : <div className="image-placeholder"><ImageIcon size={42}/><span>{item.imageMissing ? 'ПОКА НЕТ ФОТО' : 'ФОТОГРАФИЯ'}</span></div>}</div>
           <div className="card-copy">
             <h3>{item.name}</h3>

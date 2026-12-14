@@ -692,12 +692,8 @@ textarea {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
 }
 @media (hover: hover) {
-  .card-open:hover .card-image img {
-    transform: scale(1.03);
-  }
   .card-open:hover .card-image::after {
     opacity: 1;
   }
@@ -3951,7 +3947,6 @@ button.contact-button,
   .product-card:hover {
     transform: none;
   }
-  .card-open:hover .card-image img,
   .gallery-slide:hover img {
     transform: none;
   }
@@ -4076,12 +4071,6 @@ button.contact-button,
 }
 .zoom-overlay {
   animation: backdrop-in 0.18s ease-out;
-}
-/* Hover motion lives on the child, the hovered card stays still */
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .card-open:hover .card-image img {
-    transform: translateY(-2px) scale(1.02);
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .toast,
@@ -4373,19 +4362,11 @@ body {
   animation: none;
 }
 
-/* Cards: shorter hover, press feedback */
-.card-image {
-  transition: transform 0.12s var(--ease-out);
-}
-.card-image img,
 .gallery-slide img {
   transition: transform 0.3s var(--ease-out);
 }
 .card-image::after {
   transition: opacity 0.24s var(--ease-out);
-}
-.card-open:active .card-image {
-  transform: scale(0.985);
 }
 .card-admin button {
   transition:
@@ -4409,21 +4390,12 @@ body {
   transform: scale(0.97);
 }
 
-/* The gallery and text enter independently. Keep the zoom overlay fixed to the viewport. */
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes pp-enter {
-    from { opacity: 0; transform: translateY(10px); }
-  }
   @keyframes pp-star {
     0% { transform: scale(1); }
     42% { transform: scale(1.24) rotate(-12deg); }
     100% { transform: scale(1); }
   }
-  .pp-gallery { animation: img-in 220ms var(--ease-out); }
-  .pp-title { animation: pp-enter 260ms var(--ease-out) backwards; }
-  .pp-offer { animation: pp-enter 260ms var(--ease-out) 35ms backwards; }
-  .pp-tools { animation: pp-enter 260ms var(--ease-out) 60ms backwards; }
-  .pp-info { animation: pp-enter 260ms var(--ease-out) 85ms backwards; }
   :is(.card-favorite, .pp-favorite).is-added[aria-pressed="true"] svg {
     animation: pp-star 300ms ease-out;
   }
@@ -4460,7 +4432,6 @@ body {
   }
   .pp button:active,
   .pp .pp-tools button:active,
-  .card-open:active .card-image,
   .dd-menu li:active,
   .icon-button:active,
   .contact-button:active,
@@ -4652,20 +4623,6 @@ body:has(#appearance-wall) .wall-toggle {
   min-height: 48px;
   padding-top: 8px;
 }
-/* Переход от миниатюры к фото товара и обратно. */
-::view-transition-group(product-photo) {
-  animation-duration: 380ms;
-  animation-timing-function: var(--ease-out);
-  z-index: 1;
-}
-::view-transition-old(product-photo),
-::view-transition-new(product-photo) {
-  height: 100%;
-  width: 100%;
-  object-fit: cover;
-}
-:root:active-view-transition .pp-gallery { opacity: 1 !important; }
-
 /* ---- Смена темы: круг раскрывается от кнопки ---- */
 :root.theme-switching::view-transition-old(root),
 :root.theme-switching::view-transition-new(root) {
