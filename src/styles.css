@@ -4391,6 +4391,12 @@ body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  @keyframes pp-enter {
+    from { opacity: 0; transform: translateY(8px); }
+  }
+  .pp-crumbs { animation: fade-only 180ms ease-out; }
+  .pp-buy { animation: pp-enter 260ms var(--ease-out); }
+
   @keyframes pp-star {
     0% { transform: scale(1); }
     42% { transform: scale(1.24) rotate(-12deg); }
