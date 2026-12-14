@@ -698,7 +698,7 @@ export default function App() {
   const shownLimit = pageSize * (1 + extraPages)
   const gridRef = useRef<HTMLDivElement>(null)
   const catalogVisible = loaded && minWaitDone && !detail && !aboutPage && !infoPage
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (catalogVisible) return observeCards(gridRef.current)
   }, [visible, shownLimit, catalogVisible])
   // Бесконечная прокрутка: маркер в конце списка подгружает следующую порцию заранее. Зависимость от extraPages перезапускает проверку после каждой порции.
